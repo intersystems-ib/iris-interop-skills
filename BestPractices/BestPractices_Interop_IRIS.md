@@ -2794,9 +2794,56 @@ Even with type info matching the schema, vendor SOAP server returns errors when 
 
 #### 6.1.3 XML namespace alias must literally be `urn`
 
-Vendor WS returns errors unless the SOAP envelope's namespace prefix happens to be `urn`. **Fix:** instantiate the SOAP client manually so the namespace prefix can be set explicitly before invocation.
+Vendor WS returns errors unless the body element's namespace prefix is literally `urn` — usually
+because someone built the vendor side from a SoapUI sample, which writes `<urn:Op>`. IRIS writes the
+same element as `<Op xmlns="urn:…">` (the `s` on the Envelope is the XML Schema prefix, not the
+body's). Both are the same XML; a parser that matches on the string `urn:` rejects the second.
 
-- **Severity.** Low (vendor-specific).
+The earlier fix — "instantiate the SOAP client manually so the namespace prefix can be set" — named no
+mechanism, and a SOAP BO's adapter already holds the client instance. Measured on 2026.2 against
+`%SOAP.WebBase` / `%SOAP.WebClient`, with the request captured by a `Transport` instead of sent:
+
+| | what the body says |
+|---|---|
+| default, qualified client (`elementFormDefault="qualified"`) | `<GetStatus xmlns="urn:…">` |
+| + `client.%AddEnvelopeNamespace(ns, "urn")` | **unchanged** — `xmlns:urn` is declared on the Envelope and never used |
+| unqualified client (`Parameter ELEMENTQUALIFIED = 0`), nothing registered | `<types:GetStatus><code>` |
+| + `%AddEnvelopeNamespace(<TYPENAMESPACE>, "urn")` | **`<urn:GetStatus><code>`** |
+| + the same for `NAMESPACE`, when `TYPENAMESPACE` differs | `<types:GetStatus>` — declared, unused |
+| the next call, nothing registered again | `<types:GetStatus>` |
+| qualified client writing its own body (`WriteSOAPBodyMethod`) | `<urn:GetStatus xmlns:urn="…"><urn:code>` |
+
+So:
+
+1. **The call is `%AddEnvelopeNamespace(<type namespace>, "urn")`**, documented on `%SOAP.WebBase`.
+   The type namespace is `TYPENAMESPACE`, or `NAMESPACE` when that is unset; a prefix registered for
+   any other namespace is accepted and ignored.
+2. **It lasts one call.** `InvokeClient` ends with `Set ..NamespacesOut = ""`, and
+   `EnsLib.SOAP.OutboundAdapter` builds `%Client` once, when `WebServiceClientClass` is applied, then
+   reuses it. Registered in `OnInit`, the prefix is on the first message a job sends and on none
+   after it — nothing errors and nothing is logged. Register it before **every** `InvokeMethod`.
+3. **It is used only by an element-unqualified client.** A qualified body is written in the default
+   namespace whatever is registered (`BeginSOAPEnvelope` ends with
+   `namespaces.DefaultNamespace = typeNamespace`). Do not flip `ELEMENTQUALIFIED` to get a prefix: it
+   moves every child out of the vendor namespace. For a qualified client the remedy is to write the
+   body: set `WriteSOAPBodyMethod` inside the operation and clear it after, since the client does not
+   reset it. **The doc comment's signature for that method is wrong** — it shows no return type, but
+   `WriteSOAPMessage` calls it as `Set sc = $method(...)`, so a method written as documented raises
+   `<COMMAND> Function must return a value` on every call. Declare it `As %Status`.
+4. **Patch the generated client in place (§6.1.7); do not subclass it.** A subclass that only
+   overrides a parameter fails every call with `<CLASS DOES NOT EXIST> <Subclass>.<Method>` — the
+   web-method descriptor classes are generated only for methods the class defines itself.
+
+- **Validity.** Verified against IRIS for Health 2026.2 Build 221U, and RUN.
+- **Severity.** Low (vendor-specific) — but rule 2's failure is silent after the first message.
+- **Example.** `examples/ch06_adapters/tdd-soap-urn-prefix.cls` (the oracle, mutation-checked) with
+  its fixtures `soap-urn-prefix-client-fixture.cls`, `soap-urn-prefix-unqualified-fixture.cls` and
+  `soap-capture-transport-fixture.cls`. The two patterns are the `soap-bo` skill's assets:
+  `assets/soap-bo-urn-prefix.cls` (the BO) and `assets/soap-urn-prefix-body-writer.cls` (the
+  qualified-client remedy).
+- **The fixture is general.** `soap-capture-transport-fixture.cls` tests any SOAP client or SOAP BO offline:
+  any object with `DoSOAPRequest(Client, Action, OneWay, requestStream, .responseStream)` can be set
+  as `client.Transport`, and it receives the exact request bytes.
 
 #### 6.1.4 `Required` flags on generated properties break the call
 
@@ -2821,7 +2868,14 @@ The WSDL specifies one response namespace but the actual SOAP responses come bac
 
 #### 6.1.7 Generated classes ARE meant to be edited — document every patch
 
-The naming rule (`<Pkg>.WSC<Name>` sub-package, see §1.1) is partly motivated by this: generated SOAP/XSD classes need to be regeneratable in isolation, AND every patch needs to be reapplied each time. Document every patch in the class header. A useful pattern: prefix every author-edit line with `///<initials><date><tag>:`.
+The naming rule (`<Pkg>.WSC<Name>` sub-package, see §1.1) is partly motivated by this: generated SOAP/XSD classes need to be regeneratable in isolation, AND every patch needs to be reapplied each time. Document every patch in the class header. A useful pattern: prefix every author-edit line with `/// <initials><date><tag>:`.
+
+**Search for the tag, never for the slashes.** IRIS stores a member-level doc comment as `/// ` plus
+the text, so `///PYD20260513:` written above a property comes back from the namespace — through an
+export, an `isfs` edit or `iris_doc(mode=get)` — as `/// PYD20260513:`. A grep for `///PYD20260513:`
+then misses exactly the patches that sit above properties, which is where §6.1.4 and §6.1.5 put them.
+Grep for `PYD20260513:`, and write the space yourself so disk and namespace agree. Inside a method
+body the line is kept as written. Measured on 2026.2.
 
 - **Severity.** Low (process).
 

@@ -124,6 +124,10 @@ its siblings.
 | §5.21 | Fixture: the BPL plus a target that fails on demand, reusing `Example.BO.FailOnDemand` | `ch05_bpl_dtl/production-bpl-scope.cls` |
 | §5.19 | The audit that makes an un-awaited async call loud | `ch05_bpl_dtl/utl-bpl-sync-audit.cls` |
 | §5.19 | Sibling: the run, incl. the false clean a line-based scan produced | `ch05_bpl_dtl/tdd-bpl-sync-audit.cls` |
+| §6.1.3 | Fixture, the control: a qualified client writes `<Op xmlns="urn:…">`, and a registered `urn` prefix is declared but never used (`Example.Vendor.WSC.UrnStatusClient`) | `ch06_adapters/soap-urn-prefix-client-fixture.cls` |
+| §6.1.3 | Fixture: an element-unqualified client takes `urn:` when it is registered for the TYPE namespace, for one call (`Example.Vendor.WSC.UrnStatusUnqualified`) | `ch06_adapters/soap-urn-prefix-unqualified-fixture.cls` |
+| §6.1.3 | Fixture: a `Transport` that captures the request bytes instead of sending them, for testing any SOAP client or BO offline (`Example.Vendor.UTL.SoapCaptureTransport`) | `ch06_adapters/soap-capture-transport-fixture.cls` |
+| §6.1.3 | Oracle: the wire bytes for every case, and both `soap-bo` assets — the BO over three messages and the body writer — mutation-checked (`Example.Tests.SoapUrnPrefix`) | `ch06_adapters/tdd-soap-urn-prefix.cls` |
 | §6.1.4 | Sibling: complex type referenced by the `REQUIRED=1` example (`Example.Vendor.WSC.SAPPatient`) | `ch06_adapters/soap-required-flag-drop-sappatient.cls` |
 | §6.9 | SQL inbound: GenericService poll + the mandatory JGService item + KeyFieldName | `ch06_adapters/production-sql-poll.cls` |
 | §6.10 | Sibling: a custom consumer that rewinds BEFORE reading (`Example.BO.ArchiveStream`) | `ch06_adapters/bo-stream-container-consumer.cls` |

@@ -96,7 +96,7 @@ Add business properties to the **payload class**, not the wizard-generated carri
 
 When you import a vendor WSDL, the wizard-generated classes almost always need at least one of these patches. None of them are bugs in IRIS per se — they're vendor-specific deviations from the SOAP standard that the wizard reproduces faithfully and the receiver then rejects.
 
-The wizard-generated classes **are meant to be edited**. Document every patch you apply (header comment with a date tag like `///PYD20260513:` on each modified line) so the next regeneration of the WSDL can re-apply them by greppable diff.
+The wizard-generated classes **are meant to be edited**. Document every patch you apply (a date tag like `/// PYD20260513:` on each modified line) so the next regeneration of the WSDL can re-apply them by greppable diff.
 
 ### `wsp:PolicyReference` compile failure (#6447)
 
@@ -146,15 +146,13 @@ Before overriding `RESPONSENAMESPACE`, read `assets/soap-response-namespace-over
 
 ### XML namespace alias must literally be `urn`
 
-Vendor services occasionally return errors unless the SOAP envelope's namespace prefix is literally `urn` (not the default `s` or `soap` the wizard emits).
-
-**Fix**: instantiate the SOAP client manually so the namespace prefix can be set explicitly before invocation. Same instantiation pattern as the SAML custom-header example (see `security` §"Custom security header on a generated SOAP BO").
+IRIS writes `<Op xmlns="urn:…">`; a vendor matching the string `urn:` rejects it. Before adding the prefix, read `assets/soap-bo-urn-prefix.cls`: the one call, `..Adapter.%Client.%AddEnvelopeNamespace(<type namespace>, "urn")`, before EVERY `InvokeMethod` — the client forgets it after one call. A qualified client ignores it; before writing that body by hand, read `assets/soap-urn-prefix-body-writer.cls` (its documented signature is wrong).
 
 ### Generated classes ARE meant to be edited
 
 The naming convention's reserved `<Pkg>.<SubPkg>.WSC<Name>` sub-package (see `interop` §"Naming convention") is partly motivated by these patches. Generated SOAP/XSD classes need to be **regeneratable in isolation** (delete the sub-package, re-run the wizard, re-apply patches) AND every patch needs to be applied each time.
 
-Document every patch in the class header with a stable tag (e.g. `///PYD20260513:` prefix on each modified line) — a grep across the regenerated classes finds the patches to re-apply by tag, not by line position.
+Tag every patch (`/// PYD20260513:` per modified line) and grep `PYD20260513:` without the slashes — IRIS stores `///PYD` above a member as `/// PYD`.
 
 ## SOAP tracing per BO
 
