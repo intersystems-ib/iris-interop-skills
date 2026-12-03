@@ -142,6 +142,7 @@
     "Example.Tests.SoapBoAdapterWiring",
     "Example.Tests.SoapInboundTargets",
     "Example.Tests.SoapOnPreWebMethodDeny",
+    "Example.Tests.SoapUrnPrefix",
     "Example.Tests.SqlAdapterHeadless",
     "Example.Tests.SslVerifyPeer",
     "Example.Tests.StreamContainerRewind",
@@ -171,11 +172,16 @@
     "Example.UTL.TryCatchIdiom",
     "Example.UTL.UnitTestResult",
     "Example.UTL.WsdlGenerate",
+    "Example.Vendor.BO.UrnStatus",
+    "Example.Vendor.UTL.SoapCaptureTransport",
     "Example.Vendor.WSC.SAPClient",
     "Example.Vendor.WSC.SAPDateRequest",
     "Example.Vendor.WSC.SAPPatient",
     "Example.Vendor.WSC.SAPRequest",
-    "Example.Vendor.WSC.SomeServiceHTTPPortConfig"
+    "Example.Vendor.WSC.SomeServiceHTTPPortConfig",
+    "Example.Vendor.WSC.UrnStatusClient",
+    "Example.Vendor.WSC.UrnStatusUnqualified",
+    "Example.Vendor.WSC.UrnStatusUrnBody"
   ],
   "_unpointed_comment": "Count of bank SUBJECT examples (tdd-*/fixture excluded) that no skill reaches by a full ${CLAUDE_PLUGIN_ROOT} path. C20 ratchets this: growth fails, a drop only prints. The LIST is recorded, not just its length, so a failure can name the newly-unreachable file rather than the first eight of the existing debt. Computed by unpointed_subjects(), the same function C20 calls.",
   "unpointed_subjects": [
