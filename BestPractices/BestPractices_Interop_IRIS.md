@@ -598,7 +598,32 @@ record "never becomes a message", and the price is an error nobody can act on.
 **Field count is not checked at all.** Too few fields leaves the rest empty; too many **discards** the
 extras. No status, no log entry, no exception, and `%ValidateObject()` is content. Silent data loss.
 
-So validate **per record in the transform**, where a failure is a message you can route:
+**First, decide whether per-record validation is needed at all (#436).** It earns its code only when the
+spec sends invalid records somewhere different from valid ones: an error folder, a correction queue, a
+reply to the sender. When a bad record only has to be refused and an administrator told, validate
+nothing. Keep the fields `%String` through the map (the table above is why), convert in the DTL, and let
+the destination refuse the row. An ODBC/JDBC-mode INSERT into a `DATE` column rejects every impossible
+date with an error that names the value. Measured on IRIS for Health 2026.2:
+
+| value inserted | result |
+|---|---|
+| `1958-02-28` (positive control) | stored |
+| `1958-02-31`, `1958-04-31`, `2023-02-29` | **`SQLCODE -146`** `'1958-02-31' is an invalid ODBC/JDBC Date value` |
+| `32/01/1958` | **`SQLCODE -146`**, same message |
+
+PostgreSQL's `date` type refuses them too. The BO returns that error, and `AlertOnError=1` on it hands
+it to `Ens.Alert`. The outcome is the same as in a validated flow, without `Valido`/`ErrorMotivo`, a
+FunctionSet of predicates, a valid/invalid branch in the rule, or the tests all of those need. A workshop
+cohort that applied the validated pattern by default produced 130 `Valido`, 56 `ErrorMotivo` and 241
+custom validators for an exercise whose reference solution has none (#436).
+
+Two limits. This holds only where the destination **enforces** the type: a `VARCHAR` column or a file
+stores `1958-02-31` as given. And it is the INSERT that refuses, not SQL date conversion in general:
+`SELECT CAST('1958-02-31' AS DATE)` returns `1840-12-31` with `SQLCODE 0`, so a "validate it in SQL
+first" check built on `CAST` passes every impossible date.
+
+**When invalid records ARE routed**, validate **per record in the transform**, where a failure is a
+message you can route:
 
 - every record becomes a message, so Visual Trace has something to show;
 - a bad one carries `IsValid = 0` and a `Problems` string, so a routing rule can send it to an error
@@ -1606,6 +1631,8 @@ Two traps that are not visible in the editor:
 
 An `Ens.DataTransformDTL` subclass with **no `XData DTL` still compiles** — and the Portal's DTL editor then opens nothing (conformance **CR-4**). Moving the same logic into a hand-written BP `OnRequest` is **CR-1**, a P1 finding. If a transform genuinely cannot be declared, that is a design signal worth raising, not a licence to write it by hand.
 
+**The same rule holds inside the XData: declarative first (#437).** `<assign value=…>` takes any ObjectScript expression, `$select` included, so a `<code>` block that sets one property is an `<assign>` written the long way. Keep `<code>` for logic no action can declare, such as a query or date arithmetic. The example below used to build `Note` in a `<code>` block. It is one `<assign>` now, and the old `<code>` version and the new one give identical results on the suite in `tdd-testproduction-dtl.cls`. That suite gained the assertion on the second `$select` branch, and a mutant that always appends ` pid=` fails it.
+
 **The body is XML first and ObjectScript second.** The operators that collide are the ones ObjectScript uses most:
 
 | ObjectScript | Inside XData |
@@ -2184,8 +2211,11 @@ that matters.
 not take — and `ConvertDateTime(x)` with no formats at all returns the value **unchanged**, because
 `in` defaults to `%Q` and the input does not match it. A no-op that reads like a conversion.
 
-Calendar validation belongs in the DTL, per record, alongside the `Valido`/`ErrorMotivo` pattern —
-not in the date function, which does not do it.
+**That is not an instruction to validate the calendar yourself (#437).** A `DATE` column refuses all of
+these at INSERT (§1.21 has the measured table), so a flow that only rejects and alerts needs nothing more
+than the conversion. Check the calendar in the DTL only when the spec routes impossible dates somewhere
+as records, or when the destination is a `VARCHAR` column or a file and would store them. A leap-year
+check written for a hospital-menu exercise, as happened in one workshop, is code no requirement asked for.
 
 - **Validity.** Verified against IRIS for Health 2026.1 — compiled and executed.
 - **Severity.** High (both failure modes are silent, and one of them produces something that looks like a date).

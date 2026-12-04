@@ -134,6 +134,7 @@ Method TestPriorityLowWhenEmpty()
     Set tSC = ##class(Example.DT.OrderToVendor).Transform(tSrc, .tTgt)
     Do $$$AssertStatusOK(tSC)
     Do $$$AssertEquals(tTgt.Priority, "LOW", "both fields empty -> LOW")
+    Do $$$AssertEquals(tTgt.Note, "ref=", "no PatientId -> no pid= suffix (the other $select branch)")
 }
 
 }
