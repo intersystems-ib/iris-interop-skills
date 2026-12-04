@@ -24,6 +24,20 @@ What's the source/target shape?
     or replace DTL entirely with a method on a BP)
 ```
 
+## Before you put a DTL — seven checks
+
+Written as XML through the MCP, a DTL gets none of these from a Portal editor (#438). Claude Code's
+gate refuses 1 and 2 at put; elsewhere this list is the check.
+
+1. **Escape XData**: `&&` → `&amp;&amp;`, `<` → `&lt;`, or CDATA a `<code>` body. Else `#6301`.
+2. **Built-ins take `..`**: `..ConvertDateTime(…)`; bare compiles, then throws `<UNDEFINED>`. Your
+   FunctionSet: `##class(Pkg.UTL.FS).F(…)`. A rule condition: bare.
+3. **Call only what exists**: `..ToUpper`, not `..Upper`. Unsure: `docs_introspect(class_name="Ens.Util.FunctionSet")`.
+4. **`[ DependsOn = (Src, Tgt) ]`** on the Class line, or a same-batch compile fails `<CLASS DOES NOT EXIST>`.
+5. **Accumulating in a BPL loop**: `create='existing'` + `instantiate='1'` on the context property.
+6. **Declarative, and only what the spec asks**: `<assign>` over `<code>`; no unrequested validation.
+7. **`namespace=` on every MCP call** (`tdd` step 0).
+
 ## Create=New vs Create=Copy vs Create=Existing
 
 | Mode | Target initialised as… | When to use |
@@ -118,7 +132,7 @@ syntax; drop the `..` in a business rule.
 | `..Lookup(table, key, default)` | Lookup table consumption (see above). |
 | `..In(value, "csv,list")` | Membership test against a comma-separated literal. |
 | `..Translate(value, from, to)` | Character-level translation (`$TRANSLATE` semantics). |
-| `..Upper`, `..Lower`, `..Length`, `..Find`, `..Piece`, `..Replace` | String primitives — direct `<assign>` instead of `<code>`. |
+| `..ToUpper`, `..ToLower`, `..Length`, `..Piece`, `..ReplaceStr`, `..Strip` | String primitives — direct `<assign>` instead of `<code>`. **Not** `..Upper`, `..Lower`, `..Find` or `..Replace`: none exists (`<METHOD DOES NOT EXIST>`, measured 2026.2). |
 
 ### Date / timestamp conversion cheat-sheet
 
@@ -204,27 +218,9 @@ ClassMethod NormalizeKey(value As %String) As %String [ Final ]
 }
 ```
 
-**The mask is the whole difficulty, and `$ZSTRIP` masks are validated at RUNTIME — this class
-compiles clean whichever one you write, so tier 2 can never catch a wrong one.** This method used to
-carry `"*-CWE"` with the comment "strip whitespace/control/diacritics-like". Measured on IRIS for
-Health 2026.1 against `"  Diabetica Fria  "`:
-
-| mask | result |
-|---|---|
-| `*-CWE` | **raises `<FUNCTION>`** — every call, every message |
-| `*CWE`, `*E` | `""` — the empty string for *every* input. `E` does not mean "ASCII punctuation"; it strips everything (#114) |
-| `*WC` | `DiabeticaFria` — note it removes **internal** whitespace too, not just the ends |
-| `<>W` | `Diabetica Fria` — leading/trailing only |
-
-Two consequences worth keeping straight. `<FUNCTION>` at least fails loudly; `""` does not — the
-helper returns, every lookup misses, and with a `""` default the DTL rejects every message for a
-reason that names the data rather than the mask. And if your keys contain spaces that *matter*, `*WC`
-is not the mask you want: use `<>W` to trim only the ends. There is no mask that folds accents, which
-is why `$TRANSLATE` does it above.
-
-The canonical version of this note, with the `$ZCONVERT` round-trip that also fails, is
-`lookup-tables` §"Two `$ZSTRIP` traps" (#114). It was already correct while this section was wrong;
-change one and change the other.
+**The mask is `*WC` on purpose; a wrong one compiles clean** — masks are checked only at runtime:
+`*-CWE` raises `<FUNCTION>`, `*CWE` and `*E` return `""` for every input. **Before changing it, read
+`references/zstrip-masks.md`** (the measured table, and a trim-only mask).
 
 ### A custom function is called `##class(...)`-qualified — the opposite of a built-in
 

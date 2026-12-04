@@ -1998,6 +1998,25 @@ deployment. Embedded `&sql` is fine in a **compiled class** — it is `&sql` sen
 `iris_execute` that is rewritten and loses `SQLCODE`.
 
 - **Source.** Bank audit 2026-09-18; the bank had no gated FunctionSet consumer.
+**Use only names that exist, and read them from the dictionary rather than from memory (#438).** The
+`transformations` function table named `..Upper`, `..Lower`, `..Find` and `..Replace` until 1.134.0.
+None of the four exists. `%Dictionary.CompiledMethod` lists 38 built-ins on `Ens.Rule.FunctionSet`
+(2026.2), and calling each name confirms it:
+
+| name | `$classmethod("Ens.Util.FunctionSet", name, …)` | in a DTL `<assign value=>` |
+|---|---|---|
+| `Upper`, `Lower`, `Find`, `Replace` | `<METHOD DOES NOT EXIST>` | `MPP5392 No such method 'Upper'` at compile |
+| `ToUpper`, `ToLower`, `ReplaceStr`, `replace` | exist | `..ToUpper("abc")` → `ABC` |
+
+**The bare form is now refused before it reaches IRIS, on Claude Code only.** `interop-conformance-gate`
+denies an `iris_doc` put, or a Write of a `.cls`, whose DTL `value=`/`condition=` calls one of the 38
+built-ins with no `..` (`[IIS-CG-DTL-BARE]`). The same gate denies an XML XData body that is not
+well-formed (`[IIS-CG-XDATA-XML]`). The compile does catch that case, but its `#6301` names an offset
+into an anonymous stream, five times over, where the gate names the file line. Neither rule fired on
+any of the 56 XData blocks in the bank and its assets, or on the 10 in the skills' class fences. On
+other CLIs the hook does not run (#115), and the checklist at the top of `transformations` is the only
+guard.
+
 - **Validity.** Verified against IRIS for Health 2026.1; all six call forms compiled and run.
 - **Severity.** High — the surviving wrong form is invisible to every tier.
 - **Example.** `examples/ch05_bpl_dtl/dtl-lookup-and-functions.cls`
