@@ -5,6 +5,13 @@
 /// Pattern: validate per record HERE, where a failure is a message you can route, rather than in the
 /// RecordMap field types, where it is either invisible or an exception.
 ///
+/// ONLY WHEN THE SPEC ROUTES INVALID RECORDS (#436). This pattern pays for itself only when invalid
+/// records go somewhere different from valid ones: an error folder, a correction queue, a reply. When a
+/// bad record only has to be refused and an administrator told, validate nothing. Convert in the DTL and
+/// let the destination's typed column refuse the INSERT (`SQLCODE -146`, naming the value). The BO
+/// returns the error and `AlertOnError` raises the alert. §1.21 has the measured table and the
+/// `VARCHAR` exception.
+///
 /// WHAT THIS REPLACES. `recordmap-typed-fields-fixture.cls` measures what the types actually do:
 /// `%Integer` accepts `"ABC"` at parse and only objects at `%Save()`; `%Date` raises `<ZODAT>` inside a
 /// generated method; and a wrong field count is not checked at all, so extras are discarded silently.

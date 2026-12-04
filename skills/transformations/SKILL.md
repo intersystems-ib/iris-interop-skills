@@ -59,7 +59,9 @@ Use `EnsLib.HL7.Segment` as source/target class for reusable segment-level trans
 - **switch** — multi-case branching. **First match wins** — order cases by specificity.
 - **foreach** — iterate repeating segments/fields. Loop variable is `k1`, nested is `k2`, etc.
 - **subtransform** — call another DTL.
-- **code** — drop to ObjectScript. Use sparingly. If half your DTL is `code` actions, it shouldn't be a DTL.
+- **code** — ObjectScript, only for logic no action can declare: a query, date arithmetic. **Declarative
+  is the default**: a `<code>` that sets one property is an `<assign>` written the long way, since
+  `<assign value=…>` takes any expression, `$select` included. If half your DTL is `code`, it isn't a DTL.
 - **group** — pure visual organization, no logic effect.
 
 ## Lookup tables in DTL
@@ -149,9 +151,10 @@ Three traps:
     match the `in` format, `out` is ignored and `val` is returned unchanged."* The raw text then
     reaches the column and fails at the JDBC bind — far from the DTL that caused it.
 
-  Neither raises anything, so "it came back looking like a date" is evidence of nothing. Per-record
-  calendar validation belongs in the DTL (the `Valido`/`ErrorMotivo` pattern below), not in the date
-  function, which does not do it.
+  Neither raises anything, so "it came back looking like a date" is evidence of nothing. **That is not
+  an order to check the calendar yourself**: a `DATE` column refuses every one of these at INSERT (see
+  §"Per-record validation" below). Check it in the DTL only when the spec routes impossible dates
+  somewhere, or the destination is a `VARCHAR` or a file and would store them.
 - **`ConvertDateTimeToUTC` does not exist** (verified absent on IRIS for Health 2026.1 —
   `<METHOD DOES NOT EXIST>`). For timezone work, look up the actual available API rather than
   guessing a symmetrical name.
@@ -344,8 +347,8 @@ exactly the ones ObjectScript uses most:
 ```
 
 **Before writing a DTL, read `assets/dtl-order-to-vendor.cls`** (§5.7) — compiled *and executed*
-against live IRIS 2026.1, it
-shows both escaping forms, and its header records the compile-order trap: `Transform` is built by
+against live IRIS, it is declarative throughout (even a `$select` sits in an `<assign>`, not a
+`<code>`), it shows the escaped `&amp;&amp;`, and its header records the compile-order trap: `Transform` is built by
 a generator that resolves `sourceClass`/`targetClass` at generation time, so a DTL compiled in the
 same batch as its own message classes can fail with `#5001 <CLASS DOES NOT EXIST>` wrapped in
 `#5490`. Compile the messages first, or just compile twice.
@@ -364,16 +367,25 @@ start escaping ampersands; see `soap-bo` §"Headless WSDL→client generation", 
 
 The same rule governs routing-rule XData and any hand-written `XData ProductionDefinition` — see `bpl`.
 
-## Where per-record validation belongs — the DTL, with `Valido`/`ErrorMotivo` flags
+## Per-record validation — only when invalid records go somewhere else
 
-When an inbound flow must **validate each record and route valid vs invalid differently** (persist the good ones, send the bad ones to an error folder + alert), put the validation **in the DTL**, writing the outcome onto the target message as two properties — `Valido` (`%Boolean`) and `ErrorMotivo` (`%String`) — rather than failing the transform.
+**First decide whether you need it.** Validate per record only when the spec sends invalid records
+somewhere different from valid ones: an error folder, a correction queue, a reply. If a bad record
+only has to be refused and an administrator told, add **no** validation. Keep the fields `%String`
+up to the DTL (a typed RecordMap field fails worse, §1.21), convert with `..ConvertDateTime`, and let
+the destination refuse the row. Measured on 2026.2: a JDBC/ODBC INSERT into a `DATE` column rejects
+`1958-02-31`, `2023-02-29` and `32/01/1958` with `SQLCODE -146` naming the value (PostgreSQL refuses
+them too). The BO returns that error and `AlertOnError=1` on it sends it to `Ens.Alert` (`alerting`).
+Same outcome, without `Valido`, validators, a valid/invalid branch, or tests for all three. This
+holds only where the destination enforces the type: a `VARCHAR` column or a file stores `1958-02-31`.
 
-Why the DTL and not elsewhere:
-- **It's the strongest TDD surface** — a test calls `##class(App.DT.X).Transform(src, .tgt)` and asserts directly on `tgt.Valido` / `tgt.ErrorMotivo`, with no production running.
-- **Don't validate in the Record Map / field datatypes.** Strict field types or Record-Map-level rejection drop the record *before* it becomes a routable message — but the requirement is usually "valid records still persist, invalid go to an error sink + alert", which needs every record to survive as a message and branch downstream.
-- **Don't scatter it into the routing rule or BP.** The rule/BP then just reads the computed `Valido` flag and branches (e.g. `Valido=1` → DB operation, `Valido=0` → error operation + `SendAlert`). No duplicated logic.
+**When invalid records ARE routed**, validate **in the DTL**, writing the outcome onto the target as
+`Valido` (`%Boolean`) and `ErrorMotivo` (`%String`) rather than failing the transform:
+- **It's the strongest TDD surface** — a test calls `##class(App.DT.X).Transform(src, .tgt)` and asserts on `tgt.Valido` / `tgt.ErrorMotivo`, with no production running.
+- **Not in the RecordMap field types** — they drop or corrupt a record before it is a routable message (§1.21).
+- **Not in the routing rule or BP** — they read the computed `Valido` and branch (`Valido=1` → DB operation, `Valido=0` → error operation + alert).
 
-Keep the validation predicates in a reusable `App.UTL.FunctionSet Extends Ens.Rule.FunctionSet` (e.g. `EsDniValido`, `EsFechaValida`, `EsImporteValido`) so the DTL stays declarative and the rules are unit-testable on their own. Call them `##class(App.UTL.FunctionSet).EsDniValido(...)` — custom functions are qualified, built-ins are `..Func()`.
+Keep the predicates in one `App.UTL.FunctionSet Extends Ens.Rule.FunctionSet` (`EsDniValido`, `EsFechaValida`, …), called `##class(App.UTL.FunctionSet).EsDniValido(...)` — custom functions are qualified, built-ins are `..Func()`. Check only the rules the spec states: a check it does not ask for has no requirement to test against.
 
 ## Common pitfalls
 
@@ -405,15 +417,9 @@ field names, the path-resolution decision tree, repeating segments and `<foreach
 
 ## Lab device integration — DT in BOTH directions
 
-When integrating with a lab analyzer / device vendor (Roche, Suitestensa, generic ASTM-over-HL7 bridges, etc.), even directions that look like passthrough usually need a DT. The DT is rarely "translate ADT vendor format to ADT canonical" — it's "snap the vendor's HL7 to the receiver's expectations", which often differ from the standard.
-
-Common patterns observed across customer projects:
-
-- **Field truncation**: the sender emits `MSH-7` as `YYYYMMDDHHMMSS.fff`; the receiver (typically an EMR) rejects the millisecond variant and wants `YYYYMMDDHHMMSS`. Truncate in the DTL.
-- **Segment re-ordering**: the receiver keys on segment position. E.g. `SAC` (Specimen And Container) must come **after** `PV1` for one vendor, **before** for another. Re-order in the DTL with explicit segment iteration.
-- **Field copying between segments**: the receiver's primary key is in a non-standard field (`PID-2` and `PID-9` copying a technique code carried in `OBR-4` by the vendor). Copy explicitly.
-
-Do **not** assume "vendor A → vendor B" is passthrough without inspecting actual payloads in production. Build the DT per direction, with tests, and check it during commissioning — silent mis-parse is a frequent failure mode.
+**Before writing a DT for a lab analyser or device vendor, read `references/lab-device-dt.md`.** A
+direction that looks like passthrough usually is not; it lists the three things a receiver needs
+snapped (timestamp truncation, segment re-order, cross-segment copy) with a concrete case of each.
 
 ## ObjectScript inside DTL `<code>` blocks — use the modern try/catch idiom
 

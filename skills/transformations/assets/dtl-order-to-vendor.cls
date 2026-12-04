@@ -14,8 +14,15 @@
 /// `<` as `&lt;`. An unescaped `&` fails with
 ///   "ERROR #6301: SAX XML Parser Error: expected entity name for reference"
 /// and the reported line/offset points into the XData stream, NOT into this file — the numbers
-/// will not match your editor. Both forms are shown below: `<if>` uses the escaped operators,
-/// `<code>` wraps the raw ObjectScript in CDATA, which survives copy-paste and later edits better.
+/// will not match your editor. The `<if>` below uses the escaped operators. Inside a `<code>` block,
+/// wrap raw ObjectScript in CDATA instead, which survives copy-paste and later edits better.
+///
+/// DECLARATIVE FIRST (#437): there is no `<code>` here. `Note` used to be built by one, and it is an
+/// `<assign>` now with the same expression, `$select` and all: `<assign value=…>` takes any
+/// ObjectScript expression, so a `<code>` that sets one property is an `<assign>` written the long way.
+/// Keep `<code>` for logic no action can declare — a query, date arithmetic. Note the condition was
+/// flipped to `source.PatientId=""`: the original `'=` would need `&apos;` inside a single-quoted
+/// attribute, and the expression that needs no escaping is the one nobody gets wrong.
 ///
 /// COMPILE-ORDER TRAP: the `Transform` method is built by a method GENERATOR that resolves
 /// `sourceClass` and `targetClass` at generation time, so both must ALREADY BE COMPILED. Compile
@@ -56,9 +63,7 @@ XData DTL [ XMLNamespace = "http://www.intersystems.com/dtl" ]
 <assign value='"NORMAL"' property='target.Priority' action='set'/>
 </false>
 </if>
-<code>
-<![CDATA[ set target.Note = "ref="_source.OrderId_$select(source.PatientId'="":" pid="_source.PatientId,1:"") ]]>
-</code>
+<assign value='"ref="_source.OrderId_$select(source.PatientId="":"",1:" pid="_source.PatientId)' property='target.Note' action='set'/>
 </transform>
 }
 
