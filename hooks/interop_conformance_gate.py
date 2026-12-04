@@ -94,6 +94,99 @@ def is_system_class(base):
     return base.startswith("%") or base.split(".", 1)[0] in SYSTEM_ROOTS
 
 
+# ─────────────────── [IIS-CG-XDATA-XML] / [IIS-CG-DTL-BARE] / [IIS-CG-DTL-DEPENDSON] (#438)
+# Authoring traps the skills already DOCUMENT and a workshop cohort (~16 students, 2 days) hit
+# anyway, because a DTL authored as XML through the MCP has no Portal editor to write the right
+# form for it: `<SYNTAX>`/#6301 x55 (an unescaped `&`), `<UNDEFINED>` x28 (a built-in called with no
+# `..`), and `<CLASS DOES NOT EXIST>` x283 (compile order among them). Measured on IRIS for Health
+# 2026.2 before choosing which of these may deny:
+#
+#   | DTL expression          | compile                                   | runtime                  |
+#   |-------------------------|-------------------------------------------|--------------------------|
+#   | `..ToUpper(x)`          | OK                                        | `ABC` (positive control) |
+#   | `ToUpper(x)` (bare)     | CLEAN                                     | `<UNDEFINED> *ToUpper(…)`|
+#   | `..Upper(x)` (invented) | MPP5392 "No such method 'Upper'"          | --                       |
+#   | `(a)&&(b)` in `<if>`    | #6301 "...at line 2 offset 40" five times | --                       |
+#
+# So: the bare call DENIES -- no other layer reports it before a message fails. Malformed XData
+# DENIES -- the compile does catch it, but names an offset into an anonymous stream, repeated
+# through five generators, and 16 of 18 students hit it; this names the FILE line and the fix. An
+# invented `..Name(` gets nothing here: the compiler already says which name, in plain words. A
+# missing DependsOn only ADVISES: the DTL is fine whenever its messages compiled first.
+#
+# Scope, so a clean run is not read as more: Write of a .cls and iris_doc(put) -- whole classes.
+# An Edit carries a fragment, and a fragment of XData is not XML, so neither check runs on Edit.
+# DTL-BARE reads `value=` and `condition=` attributes only; a bare call inside a `<code>` block is
+# equally broken but indistinguishable there from a local array, so it is not checked.
+import html
+import xml.parsers.expat
+
+# The class methods Ens.Rule.FunctionSet inherits from Ens.Util.FunctionSet -- the DTL built-ins.
+# Read from %Dictionary.CompiledMethod on IRIS for Health 2026.2 (38 names), not typed from memory:
+# the skill's own table named `..Upper`, `..Lower`, `..Find` and `..Replace`, and all four raise
+# <METHOD DOES NOT EXIST>. A built-in added in a later version is simply not checked.
+DTL_BUILTINS = frozenset("""
+    Contains ConvertDateTime CurrentDateTime DoesNotContain DoesNotIntersectList DoesNotMatch
+    DoesNotStartWith Exists If In InFile InFileColumn IntersectsList Length Like Lookup Matches Max
+    Min Not NotIn NotInFile NotLike Pad Piece RegexMatch ReplaceStr Round Rule Schedule StartsWith
+    Strip SubString ToLower ToUpper Translate replace""".split())
+DTL_EXPR_ATTR = re.compile(r"""\b(value|condition)\s*=\s*(?:'([^']*)'|"([^"]*)")""")
+OS_STRING = re.compile(r'"(?:[^"]|"")*"')
+VPATH = re.compile(r"\{[^{}]*\}")                     # source.{PID:PatientName(1)} -- a path
+BARE_CALL = re.compile(r"(?<![\w.$#%^])([A-Za-z]\w*)\(")
+
+
+def xdata_blocks(src):
+    """(name, header, first_body_line, body) for every XData block, by brace depth -- the same
+    rule the class parser applies, and the one mask_xdata uses."""
+    for m in re.finditer(r"(?im)^[ \t]*XData[ \t]+(\w+)([^\n{]*)", src):
+        start = src.find("{", m.end())
+        if start < 0:
+            continue
+        depth, i = 0, start
+        while i < len(src):
+            if src[i] == "{":
+                depth += 1
+            elif src[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        body = src[start + 1:i]
+        yield m.group(1), m.group(2), src.count("\n", 0, start + 1) + 1, body
+
+
+def xdata_xml_problem(header, body):
+    """(line offset into body, column, message) when an XML XData body is not well-formed."""
+    mime = re.search(r"(?i)MimeType\s*=\s*\"?([\w/+.-]+)", header)
+    if mime and "xml" not in mime.group(1).lower():
+        return None
+    stripped = body.lstrip()
+    if not stripped.startswith("<"):
+        return None
+    lead = body[:len(body) - len(stripped)].count("\n")
+    # Plain expat, namespaces NOT processed: well-formedness is the question, and IRIS accepts
+    # XData with prefixes it never declares.
+    p = xml.parsers.expat.ParserCreate()
+    try:
+        p.Parse(stripped, True)
+    except xml.parsers.expat.ExpatError as e:
+        return lead + e.lineno - 1, e.offset + 1, xml.parsers.expat.ErrorString(e.code)
+    return None
+
+
+def dtl_bare_calls(body):
+    """(line offset into body, function, attribute) for each built-in called with no `..`."""
+    hits = []
+    for m in DTL_EXPR_ATTR.finditer(body):
+        expr = html.unescape(m.group(2) if m.group(2) is not None else m.group(3))
+        expr = VPATH.sub("{}", OS_STRING.sub('""', expr))
+        for c in BARE_CALL.finditer(expr):
+            if c.group(1) in DTL_BUILTINS:
+                hits.append((body.count("\n", 0, m.start()), c.group(1), m.group(1)))
+    return hits
+
+
 # ───────────────────────────────────────────────────────── [IIS-CG-UNDERSCORE] (#219)
 # Class and member names are letters and digits only (RCOS Appendix A, §§A.7/A.9); `_` is the
 # concatenation operator. The compiler reports it as #5559 "non-matching {} or () characters",
@@ -535,6 +628,74 @@ def main():
                         "ADAPTER parameter and retry. See Skill(iris-interop-skills:business-services) / "
                         ":business-operations." % (adapter, adapter)
                     )
+
+        # (6) #438 -- XData well-formedness and DTL built-in calls. Whole classes only: an Edit's
+        # fragment of XData is not XML, so it is not judged as XML.
+        if tool_raw not in ("Edit", "MultiEdit"):
+            src_lines = content.splitlines()
+            advice = []
+            for xname, header, line0, body in xdata_blocks(content):
+                bad = xdata_xml_problem(header, body)
+                if bad:
+                    off, col, why = bad
+                    ln = line0 + off
+                    shown = src_lines[ln - 1].strip()[:160] if 0 < ln <= len(src_lines) else ""
+                    deny(
+                        "XDATA-XML",
+                        "XData %s is not well-formed XML at line %d, column %d of this class: %s.\n\n"
+                        "  %s\n\n"
+                        "IRIS parses an XData body as XML BEFORE it reads any ObjectScript in it. Its "
+                        "compile error for this is ERROR #6301, repeated once per generator, with an "
+                        "offset into an anonymous stream rather than this line -- which is why it is "
+                        "caught here. Inside attribute values and <code>: `&&` -> `&amp;&amp;`, "
+                        "`&` -> `&amp;`, `<` -> `&lt;`, `>` -> `&gt;`; or wrap a <code> body in "
+                        "<![CDATA[ ... ]]>. See Skill(iris-interop-skills:transformations) "
+                        "\u00a7\"ObjectScript inside XData is XML text\"."
+                        % (xname, ln, col, why, shown)
+                    )
+                if not body.lstrip().startswith("<transform"):
+                    continue
+                for off, fn, attr in dtl_bare_calls(body):
+                    ln = line0 + off
+                    shown = src_lines[ln - 1].strip()[:160] if 0 < ln <= len(src_lines) else ""
+                    deny(
+                        "DTL-BARE",
+                        "`%s(` is called with no leading `..` in the %s= of a DTL action, line %d:\n\n"
+                        "  %s\n\n"
+                        "In a DTL a built-in function takes TWO leading dots: `..%s(...)`. The bare "
+                        "form COMPILES CLEAN and throws `<UNDEFINED> *%s(...)` on the first "
+                        "Transform(): ObjectScript reads the name as an undefined local array "
+                        "(measured, IRIS for Health 2026.2). A business RULE condition is the "
+                        "opposite -- bare `%s(...)` there is right. A function from your own "
+                        "FunctionSet subclass is written `##class(Pkg.UTL.FunctionSet).Name(...)`. "
+                        "See Skill(iris-interop-skills:transformations) \u00a7\"Calling a utility "
+                        "function\"." % (fn, attr, ln, shown, fn, fn, fn)
+                    )
+                tr = re.search(r"<transform\b[^>]*>", body)
+                used = re.findall(r"\b(?:sourceClass|targetClass)\s*=\s*['\"]([\w.%]+)['\"]",
+                                  tr.group(0)) if tr else []
+                head = re.search(r"(?ims)^\s*Class\s+[\w.%]+(.*?)^\{", content)
+                dep = re.search(r"(?i)\bDependsOn\s*=\s*(\([^)]*\)|[\w.%]+)",
+                                head.group(1) if head else "")
+                declared = {d.strip() for d in dep.group(1).strip("()").split(",")} if dep else set()
+                missing = [c for c in dict.fromkeys(used)
+                           if not is_system_class(c) and c not in declared]
+                if missing:
+                    advice.append(missing)
+            if advice:
+                missing = list(dict.fromkeys(c for group in advice for c in group))
+                print(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "additionalContext":
+                        "[IIS-CG-DTL-DEPENDSON] This DTL transforms %s, and its Class line carries "
+                        "no DependsOn for %s. Transform is generated from sourceClass/targetClass "
+                        "at compile time, so compiling it in the same batch as those messages can "
+                        "fail with `#5001 <CLASS DOES NOT EXIST>` wrapped in `#5490`, though "
+                        "neither class is wrong. Add `[ DependsOn = (%s) ]` to the Class line. "
+                        "Advisory -- the call was NOT blocked."
+                        % (" and ".join(missing), "it" if len(missing) == 1 else "them",
+                           ", ".join(missing))}}))
+                sys.exit(0)
 
     # no output -> allow
 
