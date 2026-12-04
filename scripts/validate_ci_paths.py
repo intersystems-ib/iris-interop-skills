@@ -116,6 +116,7 @@ VALIDATORS = (
         "scripts/validate_skills.py", "validate-skills.yml",
         inputs=(
             "skills/**",                        # :54 the SKILL.md glob, :60 reads each
+            "agents/**",                        # S11 strict-YAML frontmatter (#439)
             ".claude-plugin/plugin.json",       # :194 S6 hook count, S10 version
             ".claude-plugin/marketplace.json",  # :194 S6 hook count, S10 version
             "hooks/hooks.json",                 # :188 S6 hook count

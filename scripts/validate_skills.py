@@ -45,10 +45,20 @@ def frontmatter(text):
     return m.group(1) if m else None
 
 
+def unquote(v):
+    """The VALUE of a YAML scalar: a quoted one loses its quotes, so S4 and S9 measure what a
+    parser hands the client, not the two quote characters around it (#439)."""
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("''", "'")
+    return v
+
+
 def field(fm, name):
     """A frontmatter scalar, folded across continuation lines."""
     m = re.search(r"(?ms)^%s:\s*(.*?)(?=^\S+:|\Z)" % re.escape(name), fm)
-    return " ".join(m.group(1).split()) if m else None
+    return unquote(" ".join(m.group(1).split())) if m else None
 
 
 skills = sorted(glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md")))
@@ -127,7 +137,7 @@ for path in skills:
     m = re.search(r"^description:\s*(.*?)(?=\n[a-z-]+:|\Z)", fm, re.S | re.M)
     if not m:
         continue
-    desc = m.group(1).strip()
+    desc = unquote(m.group(1).strip())
     if len(desc) > DESC_CHAR_CAP:
         over = len(desc) - DESC_CHAR_CAP
         over_cap.append("{}: description is {} chars, documented cap {} ({} over). What falls past "
@@ -139,6 +149,67 @@ check("S9", "every description is within the documented {}-character cap".format
 if not skills:
     failures.append("S9")
     print("  FAIL  S9  no skill was measured -- a clean pass here is vacuous")
+
+# S11 -- every frontmatter line is a scalar a STRICT YAML parser accepts (#439).
+#
+# Claude Code's frontmatter reader tolerates `description: Foo. Triggers: a, b` -- a plain scalar with
+# ": " inside it. YAML does not: the second ": " is a mapping indicator, and a strict parser refuses
+# the whole block ("mapping values are not allowed here"). GitHub Copilot CLI is one such parser, and
+# under it the plugin loaded no skills at all. Measured 2026-12-04 with PyYAML: all 21 skills failed,
+# the four agents parsed. `unit-tests` failed a second way -- a plain value may not START with `%`,
+# which opens a directive. The fix was to double-quote every description; none holds a `"` or a `\`,
+# so the parsed value is byte-identical to the text that was there before.
+#
+# A plain value holding " #" parses -- and silently loses everything after the `#`, which YAML reads
+# as a comment. That is the same defect without the error, so it fails here too.
+#
+# What this covers, so a clean run is not read as more: single-line `key: value` lines, checked
+# against the YAML rules for a plain, double-quoted or single-quoted scalar. A continuation line or a
+# block scalar (`|`, `>`) is reported rather than parsed; none exists today. It is a restatement of
+# the grammar, not a parser -- CI installs nothing. It was checked against PyYAML on all 25 files in
+# both states: 21 of 21 failures agreed before the quoting, 25 of 25 passes after.
+PLAIN_FIRST_BAD = set(",[]{}#&*!|>'\"%@`")
+DQ_SCALAR = re.compile(r'"(?:[^"\\]|\\.)*"\s*(?:#.*)?\Z')
+SQ_SCALAR = re.compile(r"'(?:[^']|'')*'\s*(?:#.*)?\Z")
+
+
+def strict_yaml_problem(value):
+    """Why `value` (the text after `key:`) is not a valid single-line YAML scalar, or None."""
+    v = value.strip()
+    if not v:
+        return None
+    if v[0] == '"':
+        return None if DQ_SCALAR.match(v) else "unterminated or mis-escaped double-quoted scalar"
+    if v[0] == "'":
+        return None if SQ_SCALAR.match(v) else "unterminated single-quoted scalar"
+    if v[0] in "|>":
+        return "block scalar -- S11 does not parse these; use one double-quoted line"
+    if v[0] in PLAIN_FIRST_BAD or (v[0] in "-?:" and (len(v) == 1 or v[1] == " ")):
+        return "a plain scalar cannot start with {!r}".format(v[0])
+    if re.search(r":(?:\s|\Z)", v):
+        return "': ' inside a plain scalar is a mapping indicator -- quote the value"
+    if " #" in v:
+        return "' #' starts a comment -- the value is cut there; quote it"
+    return None
+
+
+not_strict = []
+for path in skills + sorted(glob.glob(os.path.join(ROOT, "agents", "*.md"))):
+    rel = os.path.relpath(path, ROOT)
+    fm = frontmatter(open(path, encoding="utf-8").read())
+    if fm is None:
+        continue
+    for line in fm.split("\n"):
+        if not line.strip():
+            continue
+        km = re.match(r"([A-Za-z_][\w-]*):(?:\s(.*))?\Z", line)
+        if not km:
+            not_strict.append("{}: {!r} -- not a single-line `key: value`".format(rel, line[:60]))
+            continue
+        why = strict_yaml_problem(km.group(2) or "")
+        if why:
+            not_strict.append("{}: {}: {}".format(rel, km.group(1), why))
+check("S11", "every skill and agent frontmatter parses under strict YAML (#439)", not_strict)
 
 # --- S5: the #141 check. A [SqlProc] projects as <schema>.<Class>_<Method>, where <schema> is the
 # package with dots turned into underscores. `SELECT Pkg_Bootstrap_Method(...)` carries no schema
