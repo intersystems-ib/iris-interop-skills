@@ -1,6 +1,6 @@
 ---
 name: tdd
-description: TDD-first workflow for IRIS Interoperability — the non-negotiable order is spec, then tests, then implementation. Test classes ALWAYS extend `%UnitTest.TestProduction` (the Interop-specific superclass), never `%UnitTest.TestCase` directly. Covers what's testable (DTL, routing rules, BO methods, BPL via Testing Service) and what isn't (Business Services, tested externally). Triggers when the user proposes building or modifying any Interop component, or asks how to test/validate one. Triggers ES: TDD, test driven, pruebas, validar, probar, antes de implementar, spec first, primero el test. Triggers EN: TDD, test driven, unit test, %UnitTest, validate before code, testing service.
+description: "TDD-first workflow for IRIS Interoperability — the non-negotiable order is spec, then tests, then implementation. Test classes ALWAYS extend `%UnitTest.TestProduction` (the Interop-specific superclass), never `%UnitTest.TestCase` directly. Covers what's testable (DTL, routing rules, BO methods, BPL via Testing Service) and what isn't (Business Services, tested externally). Triggers when the user proposes building or modifying any Interop component, or asks how to test/validate one. Triggers ES: TDD, test driven, pruebas, validar, probar, antes de implementar, spec first, primero el test. Triggers EN: TDD, test driven, unit test, %UnitTest, validate before code, testing service."
 ---
 
 # IRIS Interoperability — TDD-first workflow
