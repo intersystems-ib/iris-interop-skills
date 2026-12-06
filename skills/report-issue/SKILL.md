@@ -1,6 +1,6 @@
 ---
 name: report-issue
-description: Optionally PROPOSE opening a GitHub issue for problems found in the deployed setup — best-practice/compliance violations (from conformance-review) or reproducible MCP/skill defects — WITHOUT creating duplicates. Use after a conformance review surfaces confirmed P0/P1 findings, or when a clear, reproducible MCP/skill bug shows up during work and the user wants it tracked. Never auto-files; always dedups against existing issues and asks the user to confirm. Triggers EN: report a bug, open an issue, file this, track this problem. Triggers ES: reportar, abrir una issue, registrar el problema, notificar el bug.
+description: "Optionally PROPOSE opening a GitHub issue for problems found in the deployed setup — best-practice/compliance violations (from conformance-review) or reproducible MCP/skill defects — WITHOUT creating duplicates. Use after a conformance review surfaces confirmed P0/P1 findings, or when a clear, reproducible MCP/skill bug shows up during work and the user wants it tracked. Never auto-files; always dedups against existing issues and asks the user to confirm. Triggers EN: report a bug, open an issue, file this, track this problem. Triggers ES: reportar, abrir una issue, registrar el problema, notificar el bug."
 ---
 
 # Propose a GitHub issue — deduped, opt-in

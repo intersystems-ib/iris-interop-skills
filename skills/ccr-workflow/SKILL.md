@@ -1,6 +1,6 @@
 ---
 name: ccr-workflow
-description: Editing an IRIS BASE namespace under InterSystems CCR change control (IRIS_INTEROP_SCM=ccr) - environment check, check-out, edit and test through the MCP, undo untouched check-outs, check-in or bundle hand-off; the human submits, moves the CCR and reviews. Triggers EN: CCR, change control, check-out, check-in, uncommitted queue, ItemSet, Bundle and Upload, Perforce job, Perforce ticket, BASE namespace, In_BASE, %buildccr, IRIS_INTEROP_SCM. Triggers ES: CCR, control de cambios, hacer check-out, hacer check-in, cola de cambios pendientes, subir al CCR, entorno BASE, ticket de Perforce.
+description: "Editing an IRIS BASE namespace under InterSystems CCR change control (IRIS_INTEROP_SCM=ccr) - environment check, check-out, edit and test through the MCP, undo untouched check-outs, check-in or bundle hand-off; the human submits, moves the CCR and reviews. Triggers EN: CCR, change control, check-out, check-in, uncommitted queue, ItemSet, Bundle and Upload, Perforce job, Perforce ticket, BASE namespace, In_BASE, %buildccr, IRIS_INTEROP_SCM. Triggers ES: CCR, control de cambios, hacer check-out, hacer check-in, cola de cambios pendientes, subir al CCR, entorno BASE, ticket de Perforce."
 ---
 # CCR workflow: editing an IRIS namespace under CCR change control
 
