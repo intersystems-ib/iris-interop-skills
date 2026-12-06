@@ -2327,6 +2327,112 @@ check("named survives MAX, first", "lookup-tables", _d429.split(",")[0])
 # (e) end to end: main() routes on a name that no topic vocabulary matches.
 check("e2e: hl7-schemas by name", "hl7-schemas", _route("use the hl7-schemas skill"))
 
+# --------------------------------------------------------------------------------------
+# #438  DTL authoring traps, caught when the class is WRITTEN rather than when it fails.
+#
+# XDATA-XML and DTL-BARE deny; DTL-DEPENDSON advises. run_hook() scores any output as DENY, so an
+# advisory needs its own reader -- otherwise "advises" and "denies" would be the same verdict here.
+print("\n#438  interop_conformance_gate — DTL authoring checks")
+print("  {:<38}{:<16}{:<16}{}".format("case", "want", "got", ""))
+
+
+def gate_kind(payload, env=None):
+    p = subprocess.run([sys.executable, GATE], input=json.dumps(payload), capture_output=True,
+                       text=True, env=dict(os.environ, **(env or {})))
+    if p.returncode != 0 or p.stderr.strip():
+        return "CRASH"
+    if not p.stdout.strip():
+        return "ALLOW"
+    out = json.loads(p.stdout)["hookSpecificOutput"]
+    if out.get("permissionDecision") == "deny":
+        return out["permissionDecisionReason"].split("]", 1)[0] + "]"
+    return out.get("additionalContext", "").split("]", 1)[0] + "] advisory"
+
+
+def _dtl438(actions, depends="[ DependsOn = (Pkg.MSG.In, Pkg.MSG.Out) ]"):
+    return ("Class Pkg.DT.InToOut Extends Ens.DataTransformDTL %s\n{\n\n"
+            "XData DTL [ XMLNamespace = \"http://www.intersystems.com/dtl\" ]\n{\n"
+            "<transform sourceClass='Pkg.MSG.In' targetClass='Pkg.MSG.Out' create='new' "
+            "language='objectscript'>\n%s\n</transform>\n}\n\n}\n" % (depends, actions))
+
+
+_RULE438 = ("Class Pkg.RUL.Route Extends Ens.Rule.Definition\n{\n\n"
+            "XData RuleDefinition [ XMLNamespace = \"http://www.intersystems.com/rule\" ]\n{\n"
+            "<ruleDefinition alias='' context='EnsLib.MsgRouter.RoutingEngine'>\n"
+            "<ruleSet name='' effectiveBegin='' effectiveEnd=''>\n<rule name='r'>\n"
+            "<when condition='Lookup(\"T\",Document.Code)=\"Y\"'><send transform='' target='BO.X'/></when>\n"
+            "</rule>\n</ruleSet>\n</ruleDefinition>\n}\n\n}\n")
+_AMP438 = "<if condition='(source.A=\"\")&&(source.B=\"\")'><true></true></if>"
+_BARE438 = ("<assign value='ConvertDateTime(source.D,\"%d/%m/%Y\",\"%Y-%m-%d\")' "
+            "property='target.D' action='set'/>")
+for _label, _want, _payload in [
+        ("&& unescaped in <if>  (the #6301 case)", "[IIS-CG-XDATA-XML]",
+         doc("Pkg.DT.InToOut.cls", _dtl438(_AMP438), mode="put")),
+        ("&amp;&amp; escaped", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438(_AMP438.replace("&&", "&amp;&amp;")), mode="put")),
+        ("&& inside <code> CDATA", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438("<code><![CDATA[ set x=(1)&&(1) ]]></code>"),
+             mode="put")),
+        ("bare ConvertDateTime( in value=", "[IIS-CG-DTL-BARE]",
+         doc("Pkg.DT.InToOut.cls", _dtl438(_BARE438), mode="put")),
+        ("bare Lookup( in an <if condition=>", "[IIS-CG-DTL-BARE]",
+         doc("Pkg.DT.InToOut.cls",
+             _dtl438("<if condition='Lookup(\"T\",source.A)=\"\"'><true></true></if>"),
+             mode="put")),
+        ("..ConvertDateTime( — the fix", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438(_BARE438.replace("'Convert", "'..Convert")),
+             mode="put")),
+        ("##class(FS).Lookup( custom form", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438(_BARE438.replace(
+             "ConvertDateTime(", "##class(Pkg.UTL.FunctionSet).Lookup(")), mode="put")),
+        ("the name inside a string literal", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438(
+             "<assign value='\"Lookup(x)\"' property='target.D' action='set'/>"), mode="put")),
+        ("HL7 path {PID:Length(1)} is a path", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438(
+             "<assign value='source.{PID:Length(1)}' property='target.D' action='set'/>"),
+             mode="put")),
+        ("local array in <code> not judged", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438("<code><![CDATA[ set In(1)=2 ]]></code>"),
+             mode="put")),
+        ("bare Lookup( in a RULE is right", "ALLOW", doc("Pkg.RUL.Route.cls", _RULE438, mode="put")),
+        ("no DependsOn → advisory, not deny", "[IIS-CG-DTL-DEPENDSON] advisory",
+         doc("Pkg.DT.InToOut.cls", _dtl438("", depends=""), mode="put")),
+        ("system classes need no DependsOn", "ALLOW",
+         doc("Pkg.DT.S.cls", _dtl438("", depends="").replace("Pkg.MSG.In", "Ens.StringRequest")
+             .replace("Pkg.MSG.Out", "Ens.StringResponse"), mode="put")),
+        ("a READ is never judged", "ALLOW",
+         doc("Pkg.DT.InToOut.cls", _dtl438(_AMP438), mode="get")),
+        ("Write of a .cls is judged", "[IIS-CG-XDATA-XML]",
+         {"tool_name": "Write", "tool_input": {"file_path": "/p/src/Pkg/DT/InToOut.cls",
+                                               "content": _dtl438(_AMP438)}}),
+        # The realistic Edit: the TOP of an XData whose </transform> and closing brace live in the
+        # unchanged rest of the file. Judged as XML it is "no element found" -- a false deny. (The
+        # first version of this case had no XData header at all, so it passed whether or not
+        # Edit was exempt; a mutation that judged Edit as a whole class survived it.)
+        ("Edit fragment is NOT judged as XML", "ALLOW",
+         {"tool_name": "Edit", "tool_input": {
+             "file_path": "/p/src/Pkg/DT/InToOut.cls", "old_string": "x",
+             "new_string": "XData DTL [ XMLNamespace = \"http://www.intersystems.com/dtl\" ]\n{\n"
+                           "<transform sourceClass='Pkg.MSG.In' targetClass='Pkg.MSG.Out'>\n"
+                           "<assign value='1' property='target.X' action='set'/>\n"}}),
+]:
+    check(_label, _want, gate_kind(_payload))
+
+# CCR inverts the disk-first rules and softens the naming rule (#410). Malformed XML is not a
+# convention -- it does not compile under any SCM model, so it denies in both.
+check("CCR mode still denies malformed XData", "[IIS-CG-XDATA-XML]",
+      gate_kind(doc("Pkg.DT.InToOut.cls", _dtl438(_AMP438), mode="put"),
+                env={"IRIS_INTEROP_SCM": "ccr"}))
+
+# The reason must name the line in the FILE -- the thing IRIS's own #6301 does not do. _dtl438
+# puts the <if> on line 7.
+_r438 = gate_reason(doc("Pkg.DT.InToOut.cls", _dtl438(_AMP438), mode="put"))
+check("XML reason names file line 7", True, "at line 7," in _r438)
+check("and quotes the offending line", True, "&&(source.B" in _r438)
+_r438 = gate_reason(doc("Pkg.DT.InToOut.cls", _dtl438(_BARE438), mode="put"))
+check("BARE reason gives the fix", True, "`..ConvertDateTime(...)`" in _r438)
+
 print("\n{} failure(s)".format(len(failures)))
 for f in failures:
     print("  FAILED:", f)
