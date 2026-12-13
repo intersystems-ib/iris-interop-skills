@@ -1083,10 +1083,14 @@ finally:
 _ROUTE = os.path.join(ROOT, "hooks", "interop_route.py")
 
 
-def _route(prompt):
-    """The skills this prompt routes to, in order, or 'NOTHING'."""
-    pr = subprocess.run([sys.executable, _ROUTE], input=json.dumps({"prompt": prompt}),
-                        capture_output=True, text=True)
+def _route(prompt, cwd=None):
+    """The skills this prompt routes to, in order, or 'NOTHING'. `cwd`: the project dir."""
+    payload = {"prompt": prompt}
+    if cwd:
+        payload["cwd"] = cwd
+    env = {k: v for k, v in os.environ.items() if k not in ("IRIS_INTEROP_SCM", "CLAUDE_PROJECT_DIR")}
+    pr = subprocess.run([sys.executable, _ROUTE], input=json.dumps(payload),
+                        capture_output=True, text=True, env=env)
     if pr.returncode != 0 or pr.stderr.strip():
         return "CRASH"
     if not pr.stdout.strip():
@@ -1974,14 +1978,35 @@ check("bootstrap names it under ccr", True,
       "Skill(iris-interop-skills:ccr-workflow)" in _boot_ccr)
 check("...and not in files mode", False, "ccr-workflow" in _boot._msg(_proj410()))
 
-# 2. Per-turn router: CCR vocabulary routes, git vocabulary does not.
+# 2. Per-turn router. Anywhere: only a prompt that SAYS InterSystems CCR is in use routes.
 for _label, _prompt in [
         ("EN CCR prompt routes", "implement the census flow under CCR ABCD0123"),
         ("ES CCR prompt routes", "prepara el control de cambios para subir al CCR"),
-        ("Perforce ticket routes", "the Perforce ticket expired, what now?"),
-        ("uncommitted queue routes", "show me the uncommitted queue for this namespace"),
+        ("'InterSystems CCR' routes", "this customer uses InterSystems CCR for the BASE namespace"),
+        ("%buildccr routes", "run %buildccr on the new instance"),
 ]:
     check(_label, True, "ccr-workflow" in _route(_prompt).split(","))
+# The ~3k-token body stays in context for every later turn, so a bare mention must not load it in
+# a project that is not CCR: measured, a token-usage question naming "the CCR skill" routed it.
+for _label, _prompt in [
+        ("bare 'CCR' outside CCR mode", "why is the CCR skill using so many tokens?"),
+        ("talking ABOUT the skill", "can we make sure the CCR skill only triggers if InterSystems "
+                                    "CCR is said to be used?"),
+        ("Perforce outside CCR mode", "the Perforce ticket expired, what now?"),
+        ("uncommitted changes outside CCR mode", "show me the uncommitted changes in this repo"),
+        ("change control outside CCR mode", "what change control does this team follow?"),
+]:
+    check(_label + " does not route", False, "ccr-workflow" in _route(_prompt).split(","))
+# In a project DECLARED CCR the wider vocabulary is unambiguous and routes again.
+_ccr_proj = _proj410(iis_scm="ccr\n")
+for _label, _prompt in [
+        ("Perforce ticket routes in CCR mode", "the Perforce ticket expired, what now?"),
+        ("uncommitted queue routes in CCR mode", "show me the uncommitted queue for this namespace"),
+        ("bare CCR id routes in CCR mode", "start work on CCR ABCD0123"),
+]:
+    check(_label, True, "ccr-workflow" in _route(_prompt, cwd=_ccr_proj).split(","))
+check("git 'check out' does not route even in CCR mode", False,
+      "ccr-workflow" in _route("check out the feature branch", cwd=_proj410()).split(","))
 # "check out" / "check in" are deliberately NOT routed: on a git project they mean a branch or a
 # commit, and the skill's own first step would then have to talk the model back out of CCR.
 check("git 'check out the branch' does not route", False,
