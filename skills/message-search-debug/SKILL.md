@@ -33,6 +33,11 @@ Headless, the same four map onto `iris_interop_query` (`what=messages` / `trace`
 plus `iris_message_body` for the payload — see §"Worked example — triage a failed message" for the
 order to call them in.
 
+**A Visual Trace link for the user:** `/csp/sys/exp/EnsPortal.VisualTrace.zen?SESSIONID=<n>&$NAMESPACE=<NS>`,
+or the same page under `$SYSTEM.CSP.GetDefaultApp("<NS>")`; `/csp/<ns>/…` is a 404. Add the web-server
+prefix if the instance has one (`/irishealth/…`). The user logs in to the Portal first. The Message
+Viewer takes no session parameter, so it cannot be linked pre-filtered.
+
 ## Runtime queries from Claude — use the typed MCP tool, never guess SQL
 
 When inspecting a running production through the IRIS MCP, reach for `iris_interop_query` / `iris_production` / `iris_production_item`. Do **not** hand-write SQL against `Ens_Util.Log` / `Ens.MessageHeader`, and never guess `%SYS.*` / `Config.*` / `Ens_Config.*` catalog tables — those guesses fail ~⅔ of the time. One typed call replaces the multi-query reconstruction (and the `SELECT MAX(ID)` watermark dance).
@@ -102,6 +107,13 @@ not join to the message body. For these, a plain `iris_query` is correct — not
 Everything else — listing a session's messages, tailing the Event Log, following one message end to
 end, queue depths — has a typed call, and the typed call is one round trip against a table name you
 would otherwise guess. Use the table above; drop to SQL only for the three cases here.
+
+**SQL gotchas on these tables** (each one measured, #451): `First`/`Last` are reserved words, so
+`AS First` fails with SQLCODE -1 — alias `FirstId`. Write `<>`, never the HTML-escaped `&lt;&gt;`
+(SQLCODE -14). `Ens_Util.Log` has `TimeLogged`, not `TimeCreated`; `Ens.MessageHeader` has no `Retry`;
+`%Library.sys_SQLConnection` has `Connection_Name`, not `Name`; `%Dictionary.CompiledParameter`
+has `_Default`, not `Default`. `Ens_Config.Item_Settings` does not exist (SQLCODE -30) — use
+`iris_production_item(action=get_settings)`.
 
 ## Worked example — triage a failed message (session → trace → body)
 
@@ -344,21 +356,11 @@ resend, edit-and-resend without breaking the trail, and bulk resend.
 - Body-content search on a non-`%Persistent` message → very slow.
 - Confusing **Session ID** with **Message ID**: a session is the flow, a message one hop.
 - Resending a message that mutates external state → check idempotency.
-- **Re-sending a message body through `EnsLib.Testing.Service` instead of resending the message.**
-  Starts a NEW session, so the resend never appears in the original's trace and nothing records that
-  it was a resend. Use `Ens.MessageHeader::ResendDuplicatedMessage`.
-- **Editing the original message body in place before a resend** → a plain resend shares that body,
-  so you have rewritten history. Clone it and pass the clone as `pNewBody`.
 - **Trusting a `search_table=` result on MCP 0.19.0** → the filter is silently dropped and you get
   every message back, with `success: true`. Probe it with an impossible value before believing it.
-- **Searching `PropValue` with an upper-case literal** → search-table values are stored lowercased
-  under the default `PropType`, so `= 'SMITH'` matches nothing while `= 'smith'` works.
 - **Expecting a search table to index retroactively, or to be assignable on a router** →
   `SearchTableClass` is a `Host` setting on the service/operation, and only messages received after
   it is set are indexed.
-- **Bulk-resending without dedup** — a 200-row failure window resent against a non-idempotent BO creates 200 duplicates downstream.
-- **Leaving `^ISCSOAP("Log")` enabled namespace-wide** — log file grows fast, mixes all BO traffic, disk fills. Per-BO `SoapLogFile` only.
-- **No purge task** → tables grow forever; eventually the namespace becomes slow and large backups become unwieldy.
 
 ## Operating it over time
 

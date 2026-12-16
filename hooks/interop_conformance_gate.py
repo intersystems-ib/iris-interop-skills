@@ -25,6 +25,13 @@ Everything else is allowed (no output = allow). Deny is emitted as a PreToolUse 
 """
 import sys, json, re, os
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
+
 # wrong name segment -> correct Tipo abbreviation
 NONSTD = {
     "Operation": "BO", "BusinessOperation": "BO",
@@ -172,6 +179,11 @@ def xdata_xml_problem(header, body):
         p.Parse(stripped, True)
     except xml.parsers.expat.ExpatError as e:
         return lead + e.lineno - 1, e.offset + 1, xml.parsers.expat.ErrorString(e.code)
+    except (UnicodeError, ValueError):
+        # #447: a lone surrogate (cp1252-decoded payload) cannot be encoded for expat. That is
+        # NO VERDICT about the XML -- never a traceback, which silently skipped every check
+        # after this one for the same put.
+        return None
     return None
 
 
@@ -362,6 +374,10 @@ NS_REQUIRED = {
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
+    import iis_scope                     # #446: the project root, not the shell cwd
+except Exception:
+    iis_scope = None
+try:
     import iis_scm
 except Exception:
     iis_scm = None      # a broken sibling leaves every rule blocking, exactly as today
@@ -416,7 +432,7 @@ def collect_names(ti):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return  # allow on parse failure — never block legitimate work on a hook bug
     ti = data.get("tool_input", {}) or {}
@@ -566,7 +582,8 @@ def main():
             if seg in NONSTD:
                 _name_verdict = deny
                 if iis_scm is not None and iis_scm.is_ccr(
-                        data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")):
+                        iis_scope.resolve_root(data) if iis_scope
+                        else data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")):
                     _name_verdict = advise
                 _name_verdict(
                     "NAME",

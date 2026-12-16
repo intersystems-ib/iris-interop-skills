@@ -16,4 +16,6 @@ for _cand in python3 python py; do
 done
 [ -n "$PY" ] || exit 0
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# #447: Windows decodes stdin through the ANSI code page (cp1252) unless told otherwise.
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 exec "$PY" "$DIR/docker_detect.py"

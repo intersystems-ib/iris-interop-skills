@@ -111,6 +111,15 @@ sibling skill for each task. Always load `iris-interop-skills:tdd` as a companio
   do. How a match is DECIDED is deliberately still per-hook — CR-12 reads the class name out of the
   file, because this bank names files by topic and a path-only check called 25 of 25 real classes
   missing.
+  It also owns **which directory is the project root** (`resolve_root(payload)`, #446): the payload
+  `cwd` follows the shell, so after a `cd src/<Pkg>/MSG` the disk checks searched from a
+  subdirectory and called files missing that were on disk (13 of 18 `[IIS-SRC-DISK]`, 10 of 10
+  `[IIS-STOP-CR12]` false in a classroom cohort). A check that needs the root calls `resolve_root`,
+  never `data.get("cwd")`.
+  `hooks/iis_io.py` is **not a hook** — every hook reads its payload through `read_payload()`, which
+  decodes stdin's raw bytes as UTF-8 (#447). `json.load(sys.stdin)` decodes through the locale, which
+  on Windows is cp1252, and garbled every non-ASCII put (90 of 104 false `[IIS-DRIFT]`). The `*.sh`
+  wrappers also export `PYTHONUTF8=1 PYTHONIOENCODING=utf-8`; `test_hooks.py` asserts both.
   `hooks/iis_scm.py` is **not a hook** either — it answers "which source-control model is this
   project on", `files` (default) or `ccr`, from `IRIS_INTEROP_SCM` or a `.claude/iis-scm` fallback
   (#410). Under CCR the IRIS BASE namespace is the source of truth, so the disk-first gates invert:

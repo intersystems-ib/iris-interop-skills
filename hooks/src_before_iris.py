@@ -36,6 +36,13 @@ file, then put the same content.
 """
 import sys, json, os, re
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
+
 # Generated-in-IRIS artefacts: authored by a generator, exported afterwards, never hand-written.
 GENERATED = re.compile(r"(?:^|\.)(?:WSC|SOAPENC)\.|\.Record$|\.Record\.cls$", re.I)
 
@@ -149,7 +156,7 @@ def ccr_reason(cls):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return  # never block on a hook bug
     ti = data.get("tool_input", {}) or {}
@@ -165,7 +172,8 @@ def main():
     if not cls or GENERATED.search(name):
         return
 
-    root = data.get("cwd") or project_root()
+    # #446: the payload cwd follows the shell; a `cd src/Pkg/MSG` made every file look missing.
+    root = iis_scope.resolve_root(data) if iis_scope else (data.get("cwd") or project_root())
 
     # --- #410: under CCR the whole question changes ------------------------------------------
     #

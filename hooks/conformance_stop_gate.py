@@ -74,6 +74,13 @@ behaviour and so cannot regress to zero; check (3) might.
 """
 import sys, json, os, re, hashlib, calendar, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
+
 # CR-15's predicate is IMPORTED, never restated here. The pre-scan and this gate must agree
 # about what fires: a copy would be a second definition to keep in step, and the same
 # criterion meaning two things in the advisory layer and the enforcing layer is precisely the
@@ -120,6 +127,10 @@ REVIEW_SKILL = "conformance-review"
 
 
 def project_root(data):
+    # #446: never the bare payload cwd -- it follows the shell, and after a `cd src/Pkg/MSG`
+    # every flagged CR-12 orphan was on disk (10 of 10). iis_scope owns the resolution.
+    if iis_scope is not None:
+        return iis_scope.resolve_root(data)
     return data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 
 
@@ -189,10 +200,35 @@ def classes_on_disk(root):
     return found
 
 
+# .cls paths this session wrote with Write/Edit, filled by scan_transcript (#446).
+WRITTEN_PATHS = set()
+
+
+def _written_defines(cls):
+    """True when a file this session WROTE still exists and defines `cls` (#446, belt and braces).
+
+    The project root is resolved by iis_scope, which already survives a `cd src/Pkg/MSG`. This is
+    the second line: whatever the root turns out to be, a class the transcript shows being written
+    to a file that is still there, and that still declares it, is on disk. Decided by the class
+    declared INSIDE the file, exactly like classes_on_disk -- never by the path alone.
+    """
+    for path in WRITTEN_PATHS:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if cls in CLASS_DECL.findall(text) or cls in XML_DECL.findall(text):
+            return True
+    return False
+
+
 def find_orphans(root, classes):
     """Classes this session put into IRIS that no file under the project defines."""
     on_disk = classes_on_disk(root)
-    return [c for c in sorted(classes) if c not in on_disk]
+    return [c for c in sorted(classes) if c not in on_disk and not _written_defines(c)]
 
 
 def cr15_offenders(root, put, srcs):
@@ -359,6 +395,44 @@ def _latch_path(transcript):
 
 REVIEW_SENTINEL = "review-pending"
 
+# #449: WHEN the review nudge is worth an interruption. Measured in a classroom cohort (18
+# students, plugin 1.134.0): 19 [IIS-STOP-REVIEW] blocks, 14 of them on sessions that had put only
+# a message class and its test -- the first step of an exercise. 7 models correctly declined ("the
+# criteria are about a built production"), the 12 that complied spent a median 81 s per reviewer
+# run to be told that BS/DTL/router/BO were "not evaluable yet". So the nudge waits for something
+# the criteria can judge: a component, a production, or enough classes to be a body of work.
+#
+# Deliberately NOT latched while it waits. The latch records that the nudge was SAID; holding it
+# back is not saying it, so the first Stop after a BS/BP/BO/DT/RUL/production lands still fires.
+# CR-12 and CR-15 above are unaffected: those are proofs and fire on any class.
+REVIEW_MIN_CLASSES = 4
+COMPONENT_TIPO = {"BS", "BP", "BO", "DT", "DTL", "RUL"}
+COMPONENT_SUPER = re.compile(
+    r"^[ \t]*Class[ \t]+[\w.%]+[ \t]+Extends[ \t]*\(?[^{]*?\b(?:"
+    r"Ens\.(?:BusinessService|BusinessProcess(?:BPL)?|BusinessOperation|DataTransform(?:DTL)?"
+    r"|Production|Rule\.Definition)"
+    r"|EnsLib\.[\w.]*(?:Service|Operation|RoutingEngine|Process)\w*"
+    r")\b", re.M)
+
+
+def is_component(cls, src=""):
+    """True for a class the seventeen criteria can judge: a BS/BP/BO/DT/RUL or a production.
+
+    By the plugin's naming convention first (`<Pkg>.<Tipo>.<Name>`), then by superclass, so a
+    class named outside the convention is still recognised by what it extends.
+    """
+    segs = cls.split(".")
+    if any(s in COMPONENT_TIPO for s in segs[1:-1]) or "Production" in segs[-1:]:
+        return True
+    return bool(src and COMPONENT_SUPER.search(src))
+
+
+def review_warranted(put, srcs):
+    """#449: fire the review nudge only once there is something for the criteria to judge."""
+    if len(put) >= REVIEW_MIN_CLASSES:
+        return True
+    return any(is_component(c, srcs.get(c) or "") for c in put)
+
 
 def _latch_state(transcript):
     p = _latch_path(transcript)
@@ -510,6 +584,32 @@ def review_ran(block):
     return not LAUNCH_ONLY.search(_result_text(block))
 
 
+# #448: the background reviewer's verdict arrives as a <task-notification>, not as the Agent
+# call's tool_result. Real record, captured from a session transcript: the notification text
+# names the Agent call it closes and its status --
+#
+#   <task-notification>
+#   <task-id>aaa075bfb5399f487</task-id>
+#   <tool-use-id>toolu_01Nkon8F93az29d5VCqrpuB4</tool-use-id>
+#   ...
+#   <status>completed</status>
+#
+# It is carried by a `queue-operation` record and by an `attachment` (queued_command) record, not
+# by message.content, so it is matched on the RAW LINE. Measured in a classroom cohort (#448): 12 of
+# 12 reviewer launches the Stop gate prompted ran in the background whatever flag was passed, so a
+# gate that only reads the tool_result could never be satisfied by the one thing it asks for.
+_NOTIFY_ID = re.compile(r"<tool-use-id>\s*([A-Za-z0-9_-]+)\s*</tool-use-id>")
+_NOTIFY_DONE = re.compile(r"<status>\s*completed\s*</status>", re.I)
+
+
+def _notified_complete(line):
+    """Agent tool_use ids that a task-notification in this raw transcript line reports completed."""
+    # JSON-escaped newlines do not matter: both patterns allow only spaces inside the tags.
+    if not _NOTIFY_DONE.search(line):
+        return set()
+    return set(_NOTIFY_ID.findall(line))
+
+
 def get_says_absent(block):
     """True only for the exact NOT_FOUND envelope iris_doc returns for a missing document.
 
@@ -548,6 +648,7 @@ def scan_transcript(path, cutoff=0.0):
     files = transcript_set(path)
     opened = 0
     results, events = {}, []          # #157: correlate each put with its outcome
+    completed = set()                 # #448: Agent tool_use ids a <task-notification> closed
 
     for fpath in files:
         try:
@@ -565,6 +666,8 @@ def scan_transcript(path, cutoff=0.0):
                     e = _epoch(rec)
                     if e and e < cutoff:
                         continue  # #122: a previous working session, not this one
+                if "task-notification>" in line:
+                    completed.update(_notified_complete(line))
                 msg = rec.get("message") or {}
                 content = msg.get("content")
                 if not isinstance(content, list):
@@ -593,6 +696,13 @@ def scan_transcript(path, cutoff=0.0):
                     # care about, so this one is decided on sight.
                     if REVIEW_SKILL in str(inp.get("skill") or ""):
                         reviewed = True
+
+                    # #446: remember which .cls files this session wrote -- see _written_defines.
+                    if tool in ("Write", "Edit", "MultiEdit"):
+                        fp = inp.get("file_path")
+                        if isinstance(fp, str) and fp.lower().endswith(".cls"):
+                            WRITTEN_PATHS.add(fp)
+                        continue
 
                     if "iris_doc" not in tool:
                         continue
@@ -631,7 +741,7 @@ def scan_transcript(path, cutoff=0.0):
             put.discard(cname)
             srcs.pop(cname, None)
         elif kind == "review":
-            if review_ran(results.get(tid)):
+            if review_ran(results.get(tid)) or tid in completed:
                 reviewed = True
         elif kind == "get":
             if get_says_absent(results.get(tid)):
@@ -696,7 +806,7 @@ def block(rule, reason):
 def main():
     _trace("invoked")
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         _trace("bad_stdin")
         return  # never block on a hook bug
@@ -849,6 +959,10 @@ def main():
             "These classes will not be asked for again.".format(len(fresh), listed, more)
         )
 
+    if not reviewed and not review_warranted(put, srcs):
+        _trace("review_not_yet", puts=len(put))
+        return  # #449: a message class and its test -- nothing the criteria can judge yet
+
     if not reviewed:
         if latch_seen(transcript, "REVIEW", REVIEW_SENTINEL):
             _trace("latched_review", puts=len(put))
@@ -863,9 +977,13 @@ def main():
             "  Agent(subagent_type=\"iris-interop-skills:conformance-reviewer\")\n"
             "    — the full pass; re-verifies tests through the real iris_test rather than "
             "trusting a self-graded [SqlProc], which is CR-7.\n"
-            "    WAIT FOR ITS RESULT. A reviewer launched in the background has not reviewed "
-            "anything yet, and this gate counts the verdict, not the launch — so pass "
-            "run_in_background=false, or stop again once the notification has arrived.\n"
+            "    It MAY RUN IN THE BACKGROUND whatever you pass. A reviewer that has only been "
+            "launched has not reviewed anything yet, and this gate counts the verdict, not the "
+            "launch: if you get the \"Async agent launched\" notice, end your turn with one "
+            "line, act on the findings when the <task-notification> arrives, and do not declare "
+            "done before it — this gate reads that notification as the verdict. (If you set "
+            "the flag, send a JSON boolean, run_in_background: false — never the string "
+            "\"false\".)\n"
             "  or Skill(iris-interop-skills:conformance-review) to review inline.\n\n"
             "If the criteria genuinely do not apply here, say so and stop again — this will not "
             "fire again for the same classes. It fires again only if you write NEW classes into "

@@ -15,6 +15,13 @@ in the project, not first in the session. Advisory only; never blocks.
 """
 import sys, json, os, re, hashlib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
+
 # Stable marker (#162): prepended, never woven into the prose, so a reword cannot
 # switch a corpus detector off. One grep for `[IIS-` finds every gate and guard.
 MARKER = "[IIS-TDD-GREEN] "
@@ -117,7 +124,7 @@ def outcome_is_green(payload):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return
     ti = data.get("tool_input", {}) or {}

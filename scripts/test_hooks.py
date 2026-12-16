@@ -1213,11 +1213,16 @@ _FHIR = "build the FHIR facade"
 _NOW = "Skill(iris-interop-skills:fhir) NOW"
 
 # (a) a real load is evidence: drop the imperative, keep NAMING the skill so the model knows
-#     which context to cite instead.
-_a423 = _ctx(_FHIR, _tx(_skill_load("fhir")))
+#     which context to cite instead. #451: asserted on a MIXED turn (fhir loaded, dicom not),
+#     because a turn whose every skill is loaded is now silent -- see (h).
+_a423 = _ctx(_FHIR + " and a DICOM C-STORE feed", _tx(_skill_load("fhir")))
 check("loaded body: no reload order", False, _NOW in _a423)
 check("...the skill is still named", True, "iris-interop-skills:fhir" in _a423)
 check("...and it says to cite it", True, "cite" in _a423.lower())
+check("...the fresh one is still ordered", True, "Skill(iris-interop-skills:dicom) NOW" in _a423)
+# (h) #451: every nominated skill already loaded -> nothing to say. ~40% of 225 classroom nudges
+#     were this variant, and none of them asked for anything.
+check("all nominated loaded: silent", "", _ctx(_FHIR, _tx(_skill_load("fhir"))))
 
 # (b) THE DISCRIMINATOR. Only the router's own prior advice is in the transcript, so nothing was
 #     loaded and the imperative must survive.
@@ -1661,7 +1666,13 @@ clear(_t)
 _bg_reason = stop_reason(_t, work)
 check("the block explains the launch/verdict gap", True,
       "has not reviewed anything yet" in _bg_reason)
-check("...and names the flag that fixes it", True, "run_in_background=false" in _bg_reason)
+# #448: the flag does NOT keep an agent in the foreground (34 of 34 string "false" calls ran in the
+# background), so the reason must say how to WAIT -- end the turn, act on the notification -- and,
+# if it names the flag at all, name it as a JSON boolean, never the string.
+check("...and says to wait for the notification", True,
+      "<task-notification>" in _bg_reason and "end your turn" in _bg_reason)
+check("...flag named as a JSON boolean only", True,
+      "run_in_background: false" in _bg_reason and "run_in_background=false" not in _bg_reason)
 
 # Loading the skill inline is synchronous -- there is no launch/complete gap, so it is still
 # decided on sight. Asserting it so the deferral above cannot silently swallow this path.
@@ -1700,18 +1711,28 @@ import interop_bootstrap as _boot  # noqa: E402
 # clause is mode-INDEPENDENT, so it is asserted on both renderings -- if it ever moves into the
 # git-only half, CCR sessions would silently lose it.
 _boot_files = _boot._msg(None)
-check("bootstrap names the flag", True, "run_in_background=false" in _boot_files)
-check("...and says to wait for the result", True, "wait for its" in _boot_files)
+# #448 reworded this: "pass run_in_background=false" was obeyed with the STRING "false" 34 times
+# in a classroom cohort and every one of those ran in the background. The bootstrap now designs for
+# the notification, and names the flag only as a JSON boolean.
+check("bootstrap: delegation may background", True, "MAY RUN IN THE BACKGROUND" in _boot_files)
+check("...and says to wait for the notification", True,
+      "<task-notification>" in _boot_files and "never declare done before it" in _boot_files)
 # It must cover EVERY delegation, not only the builder: i3-p6 was the conformance-reviewer.
-check("...scoped to every Agent delegation", True,
-      "EVERY Agent(...) delegation" in _boot_files)
+check("...scoped to every Agent delegation", True, "ANY Agent(...) delegation" in _boot_files)
+check("...flag only as a JSON boolean", True,
+      "run_in_background: false" in _boot_files and "run_in_background=false" not in _boot_files)
+# #451 item 2: two of four agents were called 0 times in 66 delegations; the bootstrap no longer
+# recommends them. The conformance rule and the Stop gate are the load-bearing parts.
+check("bootstrap drops deploy-smoke-test", False, "deploy-smoke-test" in _boot_files)
+check("bootstrap drops introspect-dont-guess", False, "introspect-dont-guess" in _boot_files)
+check("bootstrap keeps the conformance-reviewer", True, "conformance-reviewer" in _boot_files)
 # Positive control: the MSG really is what the hook emits, not a constant nothing reads.
 _emitted = subprocess.run(
     [sys.executable, os.path.join(ROOT, "hooks", "interop_bootstrap.py")],
     input=json.dumps({"hook_event_name": "SessionStart"}), capture_output=True, text=True)
 _ctx = json.loads(_emitted.stdout)["hookSpecificOutput"]["additionalContext"]
 check("positive control — it reaches the output", True,
-      "run_in_background=false" in _ctx and _ctx.startswith("[IIS-BOOTSTRAP] "))
+      "MAY RUN IN THE BACKGROUND" in _ctx and _ctx.startswith("[IIS-BOOTSTRAP] "))
 
 # --------------------------------------------------------------------------------------
 print("\n#410  IRIS_INTEROP_SCM=ccr — the disk-first gates invert under CCR")
@@ -2457,6 +2478,239 @@ check("XML reason names file line 7", True, "at line 7," in _r438)
 check("and quotes the offending line", True, "&&(source.B" in _r438)
 _r438 = gate_reason(doc("Pkg.DT.InToOut.cls", _dtl438(_BARE438), mode="put"))
 check("BARE reason gives the fix", True, "`..ConvertDateTime(...)`" in _r438)
+
+
+# --------------------------------------------------------------------------------------
+print("\n#446  the project root is NOT the shell cwd -- a `cd src/Pkg/MSG` must not hide src/")
+print("  {:<38}{:<16}{:<16}{}".format("case", "want", "got", ""))
+
+# Classroom cohort, plugin 1.134.0: after a `cd` into src/<Pkg>/..., the payload cwd was that
+# subdirectory and [IIS-SRC-DISK] was false 13 of 18 times, [IIS-STOP-CR12] 10 of 10.
+_r446 = proj(["src/Demo/MSG/Order.cls"])
+os.makedirs(os.path.join(_r446, ".git"))
+# A SIBLING of the class's directory, as in the cohort (a test written from src/Demo/Tests/BO,
+# then a message class put). cwd=src/Demo/MSG itself would find MSG/Order.cls below it and pass
+# on the old code too, so it would not test anything.
+_sub446 = os.path.join(_r446, "src", "Demo", "Tests", "BO")
+os.makedirs(_sub446)
+_env_clean = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+
+
+def _srcgate_cwd(cwd, cls, env):
+    payload = {"tool_name": "mcp__iris__iris_doc", "cwd": cwd,
+               "tool_input": {"mode": "put", "name": cls + ".cls", "content": "Class X {}"}}
+    p = subprocess.run([sys.executable, SRCGATE], input=json.dumps(payload),
+                       capture_output=True, text=True, env=env)
+    if p.returncode != 0 or p.stderr.strip():
+        return "CRASH: " + (p.stderr.strip().splitlines()[-1][:120] if p.stderr.strip() else "rc")
+    return "DENY" if p.stdout.strip() else "ALLOW"
+
+
+# THE DEFECT, both ways the root can be found. Was DENY.
+check("cwd=src/Demo/Tests/BO, env var set", "ALLOW",
+      _srcgate_cwd(_sub446, "Demo.MSG.Order", dict(_env_clean, CLAUDE_PROJECT_DIR=_r446)))
+check("cwd=src/Demo/Tests/BO, no env, walk up", "ALLOW",
+      _srcgate_cwd(_sub446, "Demo.MSG.Order", _env_clean))
+# Negative control: a class that really has no file must still be refused from the subdirectory.
+check("...a truly missing class still denies", "DENY",
+      _srcgate_cwd(_sub446, "Demo.MSG.Missing", dict(_env_clean, CLAUDE_PROJECT_DIR=_r446)))
+# Containment, not "env set": a payload cwd unrelated to the env var keeps its own meaning.
+check("unrelated cwd keeps its own root", True,
+      os.path.realpath(_r446) == os.path.realpath(iis_scope.resolve_root({"cwd": _r446})))
+_other446 = tempfile.mkdtemp()
+os.environ["CLAUDE_PROJECT_DIR"] = _other446
+try:
+    check("...even with an unrelated env var", True,
+          os.path.realpath(_r446) == os.path.realpath(iis_scope.resolve_root({"cwd": _r446})))
+finally:
+    del os.environ["CLAUDE_PROJECT_DIR"]
+# The walk up stops at the repo boundary: a `src/` ABOVE the .git is not this project's.
+_outer446 = tempfile.mkdtemp()
+os.makedirs(os.path.join(_outer446, "src"))
+_inner446 = os.path.join(_outer446, "repo", "OUT")
+os.makedirs(_inner446)
+os.makedirs(os.path.join(_outer446, "repo", ".git"))
+check("walk up stops at .git", True,
+      os.path.realpath(_inner446) == os.path.realpath(iis_scope.resolve_root({"cwd": _inner446})))
+
+# Stop gate, same defect: cwd inside src/, the class on disk, CR-12 must not fire.
+_t446 = transcript([rec_id(-300, "iris_doc", {"mode": "put", "name": "Demo.MSG.Order.cls",
+                                               "content": "Class Demo.MSG.Order {}"}, "tu_446"),
+                    res(-299, "tu_446", _PUT_OK),
+                    rec(-250, "Skill", {"skill": "iris-interop-skills:conformance-review"})])
+clear(_t446)
+check("stop gate: cwd=src/Demo/Tests/BO", "ALLOW", stop(_t446, _sub446))
+# Belt and braces: the transcript's own Write of a file that declares the class counts, whatever
+# root is resolved. cwd is an unrelated empty dir here, so only the Write can satisfy CR-12.
+_elsewhere446 = tempfile.mkdtemp()
+_written446 = os.path.join(_r446, "src", "Demo", "MSG", "Order.cls")
+_t446b = transcript([rec(-310, "Write", {"file_path": _written446, "content": "x"}),
+                     rec_id(-300, "iris_doc", {"mode": "put", "name": "Demo.MSG.Order.cls",
+                                                "content": "Class Demo.MSG.Order {}"}, "tu_446b"),
+                     res(-299, "tu_446b", _PUT_OK),
+                     rec(-250, "Skill", {"skill": "iris-interop-skills:conformance-review"})])
+clear(_t446b)
+check("stop gate: a Write the transcript shows", "ALLOW", stop(_t446b, _elsewhere446))
+_t446c = transcript([rec_id(-300, "iris_doc", {"mode": "put", "name": "Demo.MSG.Order.cls",
+                                                "content": "Class Demo.MSG.Order {}"}, "tu_446c"),
+                     res(-299, "tu_446c", _PUT_OK)])
+clear(_t446c)
+check("...control: no Write, wrong root -> CR-12", "BLOCK/orphan", stop(_t446c, _elsewhere446))
+
+# --------------------------------------------------------------------------------------
+print("\n#447  hooks read stdin as UTF-8 whatever the locale (Windows cp1252)")
+print("  {:<38}{:<16}{:<16}{}".format("case", "want", "got", ""))
+
+# Reproduces the classroom failure without Windows: force the text layer to cp1252, exactly what a
+# Windows console code page does, and send UTF-8 bytes. Before #447 the drift guard compared the
+# garbled payload against the UTF-8 file and warned on identical content (90 of 104 non-ASCII puts).
+_cp = dict(os.environ, PYTHONUTF8="0", PYTHONIOENCODING="cp1252")
+_r447 = tempfile.mkdtemp()
+# Only characters cp1252 CAN decode (ñ, ó): they arrive garbled rather than crashing, which is the
+# 90-of-104 false-positive path. `Í` (0x8D, undefined in cp1252) is the crash path, tested below.
+_src447 = 'Class Demo.MSG.Pac Extends Ens.Request\n{\n/// Año de diagnóstico\nProperty Nombre As %String;\n}\n'
+os.makedirs(os.path.join(_r447, "src", "Demo", "MSG"))
+with open(os.path.join(_r447, "src", "Demo", "MSG", "Pac.cls"), "w", encoding="utf-8") as fh:
+    fh.write(_src447)
+_pl447 = {"tool_name": "mcp__iris__iris_doc", "cwd": _r447,
+          "tool_input": {"mode": "put", "name": "Demo.MSG.Pac.cls", "content": _src447},
+          "tool_response": {"success": True}}
+_p447 = subprocess.run([sys.executable, DRIFT], input=json.dumps(_pl447, ensure_ascii=False).encode("utf-8"),
+                       capture_output=True, env=dict(_cp, CLAUDE_PROJECT_DIR=_r447))
+check("drift: identical non-ASCII put, cp1252", "SILENT",
+      "CRASH" if _p447.returncode or _p447.stderr.strip() else
+      ("WARN" if _p447.stdout.strip() else "SILENT"))
+# Positive control: a real difference still warns under the same locale.
+_pl447b = dict(_pl447, tool_input=dict(_pl447["tool_input"], content=_src447.replace("Año", "Mes")))
+_p447b = subprocess.run([sys.executable, DRIFT], input=json.dumps(_pl447b, ensure_ascii=False).encode("utf-8"),
+                        capture_output=True, env=dict(_cp, CLAUDE_PROJECT_DIR=_r447))
+check("...a real difference still warns", "WARN", "WARN" if _p447b.stdout.strip() else "SILENT")
+# The XData crash: `Í` is C3 8D, 0x8D is undefined in cp1252, and the surrogate killed expat.
+_prod447 = ('Class Demo.Production Extends Ens.Production\n{\nXData ProductionDefinition\n{\n'
+            '<Production Name="Demo.Production"><Description>Índice clínico</Description>'
+            '</Production>\n}\n}\n')
+_p447c = subprocess.run([sys.executable, GATE],
+                        input=json.dumps(doc("Demo.Production.cls", _prod447, mode="put"),
+                                         ensure_ascii=False).encode("utf-8"),
+                        capture_output=True, env=_cp)
+check("gate: Í in XData under cp1252", "ALLOW",
+      "CRASH: " + _p447c.stderr.decode("utf-8", "replace").strip().splitlines()[-1][:80]
+      if _p447c.returncode or _p447c.stderr.strip() else ("DENY" if _p447c.stdout.strip() else "ALLOW"))
+# Even a payload that DOES carry a lone surrogate must be "no verdict", never a traceback.
+sys.path.insert(0, os.path.join(ROOT, "hooks"))
+import interop_conformance_gate as _cg447  # noqa: E402
+check("xdata_xml_problem on a surrogate", "None",
+      repr(_cg447.xdata_xml_problem("XData X", "<a>\udc8d</a>")))
+# Every wrapper exports the UTF-8 environment, and every hook reads through iis_io.
+_wr447 = [f for f in os.listdir(os.path.join(ROOT, "hooks")) if f.endswith(".sh")]
+check("every *.sh exports PYTHONUTF8=1", "[]",
+      str([f for f in _wr447 if "PYTHONUTF8=1" not in open(os.path.join(ROOT, "hooks", f)).read()]))
+_hk447 = [f for f in os.listdir(os.path.join(ROOT, "hooks"))
+          if f.endswith(".py") and not f.startswith("iis_")]
+check("no hook reads stdin through the locale", "[]",
+      str([f for f in _hk447
+       if "read_payload()" not in open(os.path.join(ROOT, "hooks", f), encoding="utf-8").read()]))
+
+# --------------------------------------------------------------------------------------
+print("\n#448  a backgrounded reviewer's <task-notification> IS the verdict")
+print("  {:<38}{:<16}{:<16}{}".format("case", "want", "got", ""))
+
+# Shape copied from a real transcript: the notification rides a queue-operation record and an
+# attachment record, never message.content, and names the Agent call it closes by tool-use-id.
+def _notify(off, tuid, status="completed"):
+    txt = ("<task-notification>\n<task-id>a736e0edf34e258ce</task-id>\n<tool-use-id>" + tuid +
+           "</tool-use-id>\n<status>" + status + "</status>\n<summary>Agent finished</summary>\n"
+           "<result>CR-1 ok. CR-12 ok. No findings.</result>\n</task-notification>")
+    return json.dumps({"type": "attachment", "timestamp": iso(off),
+                       "attachment": {"type": "queued_command", "prompt": txt}})
+
+
+def _bg_case(*extra):
+    lines = [rec_id(-300, "iris_doc", PUT_LIVE, "tu_p8"), res(-299, "tu_p8", _PUT_OK),
+             rec_id(-200, "Agent", {"subagent_type": "iris-interop-skills:conformance-reviewer",
+                                    "run_in_background": "false"}, "tu_r8"),
+             res(-199, "tu_r8", LAUNCH_NOTICE)] + list(extra)
+    t = transcript(lines)
+    clear(t)
+    return stop(t, work)
+
+
+check("launch + completed notification", "ALLOW", _bg_case(_notify(-100, "tu_r8")))
+check("launch, no notification yet", "BLOCK/no-review", _bg_case())
+check("notification for ANOTHER agent", "BLOCK/no-review", _bg_case(_notify(-100, "tu_other")))
+check("notification not completed", "BLOCK/no-review", _bg_case(_notify(-100, "tu_r8", "failed")))
+
+# --------------------------------------------------------------------------------------
+print("\n#449  [IIS-STOP-REVIEW] waits for something the criteria can judge")
+print("  {:<38}{:<16}{:<16}{}".format("case", "want", "got", ""))
+
+# 14 of 19 review blocks fired on a message class plus its test; the reviews said "not evaluable".
+_r449 = proj(["src/Demo/MSG/Order.cls", "src/Demo/Tests/OrderTest.cls", "src/Demo/MSG/A.cls",
+              "src/Demo/MSG/B.cls", "src/Demo/BO/Send.cls"])
+
+
+def _review449(*classes):
+    lines = []
+    for i, c in enumerate(classes):
+        lines += [rec_id(-300 + 2 * i, "iris_doc", {"mode": "put", "name": c + ".cls",
+                                                     "content": "Class " + c + " {}"}, "tu9_%d" % i),
+                  res(-299 + 2 * i, "tu9_%d" % i, _PUT_OK)]
+    t = transcript(lines)
+    clear(t)
+    return stop(t, _r449)
+
+
+check("message class + its test", "ALLOW", _review449("Demo.MSG.Order", "Demo.Tests.OrderTest"))
+check("...plus a BO", "BLOCK/no-review",
+      _review449("Demo.MSG.Order", "Demo.Tests.OrderTest", "Demo.BO.Send"))
+check("four classes, no component", "BLOCK/no-review",
+      _review449("Demo.MSG.Order", "Demo.Tests.OrderTest", "Demo.MSG.A", "Demo.MSG.B"))
+check("component by superclass, not name", True,
+      g.is_component("Demo.Flow.Router",
+                     "Class Demo.Flow.Router Extends EnsLib.MsgRouter.RoutingEngine\n{\n}"))
+check("a message class is not a component", False,
+      g.is_component("Demo.MSG.Order", "Class Demo.MSG.Order Extends Ens.Request\n{\n}"))
+# Not latched while it waits: the message-only Stop must not use up the one review nudge.
+_t449 = transcript([rec_id(-300, "iris_doc", {"mode": "put", "name": "Demo.MSG.Order.cls",
+                                               "content": "x"}, "tu9a"), res(-299, "tu9a", _PUT_OK)])
+clear(_t449)
+_first449 = stop(_t449, _r449)
+with open(_t449, "a") as fh:
+    fh.write(rec_id(-100, "iris_doc", {"mode": "put", "name": "Demo.BO.Send.cls", "content": "x"},
+                    "tu9b") + "\n" + res(-99, "tu9b", _PUT_OK) + "\n")
+check("held back, then fires on the BO", "ALLOW>BLOCK/no-review",
+      _first449 + ">" + stop(_t449, _r449))
+
+# --------------------------------------------------------------------------------------
+print("\n#451 item 7  [IIS-TDD-NOTEST] once per component, not once per tool")
+print("  {:<38}{:<16}{:<16}{}".format("case", "want", "got", ""))
+
+_TDD451 = os.path.join(ROOT, "hooks", "tdd_enforcement.py")
+_p451 = tempfile.mkdtemp()
+os.makedirs(os.path.join(_p451, "src", "Demo", "BO"))
+_f451 = os.path.join(_p451, "src", "Demo", "BO", "Send.cls")
+open(_f451, "w").write("Class Demo.BO.Send {}")
+_t451 = _tx({"type": "user"})
+
+
+def _tdd451(ti, tp=_t451):
+    payload = {"tool_name": "Write", "tool_input": ti}
+    if tp:
+        payload["transcript_path"] = tp
+    pr = subprocess.run([sys.executable, _TDD451], input=json.dumps(payload), capture_output=True,
+                        text=True, env=dict(_env_clean, CLAUDE_PROJECT_DIR=_p451))
+    if pr.returncode or pr.stderr.strip():
+        return "CRASH"
+    return "NUDGE" if "[IIS-TDD-NOTEST]" in pr.stdout else "SILENT"
+
+
+check("Write of src/Demo/BO/Send.cls", "NUDGE", _tdd451({"file_path": _f451, "content": "x"}))
+check("...then put Demo.BO.Send.cls", "SILENT",
+      _tdd451({"mode": "put", "name": "Demo.BO.Send.cls", "content": "x"}))
+check("a different component still nudges", "NUDGE",
+      _tdd451({"mode": "put", "name": "Demo.BO.Other.cls", "content": "x"}))
+check("no transcript_path: fails open", "NUDGE",
+      _tdd451({"mode": "put", "name": "Demo.BO.Send.cls", "content": "x"}, tp=None))
 
 print("\n{} failure(s)".format(len(failures)))
 for f in failures:

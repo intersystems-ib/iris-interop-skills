@@ -21,7 +21,14 @@ fired zero times, then a corpus where every fire was a false positive):
      in a `Tests` package and its basename carries no "Test" substring. A basename-only
      check nags the test file itself and re-fires forever on already-tested classes.
 """
-import sys, json, os, re, glob
+import sys, json, os, re, glob, hashlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
 
 # Stable marker (#162): prepended, never woven into the prose, so a reword cannot
 # switch a corpus detector off. One grep for `[IIS-` finds every gate and guard.
@@ -58,9 +65,54 @@ def has_tests(root):
     return False
 
 
+def class_key(norm):
+    """`BO.Name` for both `src/Pkg/BO/Name.cls` and `Pkg.BO.Name.cls` -- one key per component.
+
+    #451 item 7: the nudge fired twice per component, once on the Write of the file and once on
+    the iris_doc put of the class, because the two calls name it in two shapes.
+    """
+    parts = [p for p in re.split(r"[./\\]", re.sub(r"\.cls$", "", norm, flags=re.I)) if p]
+    return ".".join(parts[-2:]).lower()
+
+
+def _seen_path(transcript):
+    d = os.path.join(os.path.expanduser("~"), ".claude", "iris-interop-skills", "tdd-notest")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        return None
+    return os.path.join(d, hashlib.sha1(os.path.abspath(transcript).encode("utf-8"))
+                        .hexdigest()[:16] + ".json")
+
+
+def already_said(transcript, key):
+    """True when this session was already told about this component; records it otherwise.
+
+    Fails OPEN: no transcript_path or an unwritable state dir means the nudge is emitted, as before.
+    """
+    if not transcript:
+        return False
+    path = _seen_path(transcript)
+    if not path:
+        return False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            seen = set(json.load(fh))
+    except Exception:
+        seen = set()
+    if key in seen:
+        return True
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(sorted(seen | {key}), fh)
+    except OSError:
+        pass
+    return False
+
+
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return
     ti = data.get("tool_input", {}) or {}
@@ -90,6 +142,9 @@ def main():
     for r in roots:
         if has_tests(r):
             return
+
+    if already_said(data.get("transcript_path"), class_key(norm)):
+        return                       # #451: once per component per session, not once per tool
 
     msg = (
         "TDD: you just wrote the interop component " + base + " and no test class exists "

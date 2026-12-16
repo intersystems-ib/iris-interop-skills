@@ -27,6 +27,13 @@ Reads the PostToolUse JSON on stdin. Advisory only, never blocks, silent when cl
 """
 import sys, json, os, re, glob
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
+
 # Stable marker (#162): prepended, never woven into the prose, so a reword cannot
 # switch a corpus detector off. One grep for `[IIS-` finds every gate and guard.
 MARKER = "[IIS-DRIFT] "
@@ -118,7 +125,13 @@ def normalise(text):
     return "\n".join(lines)
 
 
+_PAYLOAD = {}
+
+
 def project_root():
+    """The project root, resolved from the payload by iis_scope (#446) -- not the shell cwd."""
+    if iis_scope is not None:
+        return iis_scope.resolve_root(_PAYLOAD)
     return os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 
 
@@ -235,15 +248,16 @@ def _ccr(data):
     """
     if iis_scm is None:
         return False
-    root = (data.get("cwd") if isinstance(data, dict) else None) or None
-    return iis_scm.is_ccr(root)
+    return iis_scm.is_ccr(project_root())
 
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return                                   # never disturb a session on a hook bug
+    if isinstance(data, dict):
+        _PAYLOAD.update(data)
     if _ccr(data):
         return                                   # #410: both warnings assume git -- see _ccr
     tool = str(data.get("tool_name") or "")

@@ -6,7 +6,14 @@ CodeMode only what the code Writes to the device is returned; side-effecting ops
 be wrapped as a [SqlProc] and SELECTed, or verified with a query. Advisory only.
 Reads the PostToolUse JSON on stdin; defensive about field names across CC versions.
 """
-import sys, json
+import sys, json, os
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
 
 # Stable marker (#162): prepended, never woven into the prose, so a reword cannot
 # switch a corpus detector off. One grep for `[IIS-` finds every gate and guard.
@@ -32,7 +39,7 @@ def payload(r):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return
     # NOTE (#125): this reads the tool RESPONSE, so it never sees a call the client rejected

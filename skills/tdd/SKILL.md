@@ -276,11 +276,13 @@ Primary: directly on the class via the inherited `Run()`.
 
 ```objectscript
 do ##class(MyApp.Tests.DT.Censo2Menus).Run()
-do ##class(MyApp.Tests.Rule.RoutingCenso).Run()
-do ##class(MyApp.Tests.BO.Menus2Cocina).Run()
 ```
 
-For runner mechanics — the `^UnitTestRoot` directory requirement, `DebugRunTestCase` qualifier syntax (boolean flags only), the MCP-friendly SqlProc wrapper that returns `passed=N failed=M`, how to read `^UnitTest.Result`, and the `Try / Catch + Quit` pitfall — see **`unit-tests`**. That skill is the framework toolbox; this one is the workflow.
+Runner mechanics (`^UnitTestRoot`, `DebugRunTestCase` qualifiers, reading `^UnitTest.Result`) are in **`unit-tests`**; this skill is the workflow.
+
+**Misleading tool errors (#451):** `iris_compile target=` is ONE document or a wildcard (`Pkg.*`);
+a comma list fails `#5351 Class 'A.cls,B.cls' does not exist` — put each with
+`iris_doc(mode=put, compile=true)`. `iris_doc put` takes `content`, never `file_path` (`#16022`).
 
 ### `NO_TESTS_FOUND` — do NOT re-run blindly
 
