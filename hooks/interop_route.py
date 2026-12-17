@@ -23,7 +23,13 @@ here -- the Skill tool, a native-skill search, or reading the file directly"), i
 ("via the Skill tool where available, else read the file"). A deny would break that documented
 escape hatch for environments with no Skill tool.
 """
-import sys, json, re
+import os, sys, json, re
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import iis_scm
+except Exception:                                   # fail open: no mode means files mode
+    iis_scm = None
 
 MARKER = "[IIS-ROUTE] "
 PREFIX = "iris-interop-skills:"
@@ -33,9 +39,16 @@ MAX = 3
 TOPICS = [
     # ccr-workflow is FIRST because ties keep declaration order: a CCR prompt usually names the CCR
     # once and the components several times, and the procedure is the one skill a CCR turn cannot
-    # do without. Only CCR-specific vocabulary -- "check out" and "check in" are left to the skill's
-    # own description, because on a git project they mean a branch or a commit.
-    ("ccr-workflow", r"\bCCR\b|change\s+control|control\s+de\s+cambios|%buildccr|\bItemSet\b|\bPerforce\b|uncommitted\s+(queue|changes?)|cola\s+de\s+cambios|Bundle\s+and\s+Upload|IRIS_INTEROP_SCM|\bIn_BASE\b|mark(PREP|BASE)Complete"),
+    # do without.
+    #
+    # Outside a project DECLARED CCR (IRIS_INTEROP_SCM=ccr or .claude/iis-scm) only a prompt that
+    # SAYS InterSystems CCR is in use routes here: "under CCR", "uses InterSystems CCR", "subir al CCR",
+    # or a token nothing but IRIS CCR uses (%buildccr, In_BASE, Bundle and Upload). A bare "CCR",
+    # "change control", "Perforce" or "uncommitted changes" routed the ~3k-token body into git
+    # sessions that only mentioned the word, where it then stays in context for every later turn.
+    # That broader vocabulary is CCR_MODE_EXTRA below, live only in a declared CCR project.
+    # "check out" / "check in" never route: on a git project they mean a branch or a commit.
+    ("ccr-workflow", r"(?:under|using|uses|use|with|via)\s+(?:InterSystems\s+)?CCR\b|CCR\s+(?:change\s+control|workflow|BASE)|(?:bajo|con|usa(?:mos)?|usando)\s+(?:el\s+)?CCR\b|subir\s+al\s+CCR|%buildccr|IRIS_INTEROP_SCM|\bIn_BASE\b|mark(PREP|BASE)Complete|Bundle\s+and\s+Upload"),
     ("hl7-schemas", r"\bZ-?segment|segmento\s+Z|\bZ[A-Z]{2}\b|custom\s+HL7\s+schema|esquema\s+HL7|DocType|MessageStructure|EnsLib\.HL7|\bADT[_^]?[A-Z]?\d*\b|\bORU[_^]?[A-Z]?\d*\b|\bMSH\b"),
     ("transformations", r"\bDTL\b|data\s*transform|transformaci|subtransform|mapear|GetValueAt|\{[A-Z0-9]{3}:"),
     ("business-services", r"RecordMap|Record\s+Map(per)?|\bCSV\b|inbound|business\s+service|servicio\s+de\s+entrada|fichero\s+de\s+entrada|MLLP|web\s+app|CSP\s+app|AutheEnabled|sin\s+credenciales"),
@@ -85,8 +98,26 @@ def _name_pattern(skill):
 
 NAMES = [(s, _name_pattern(s)) for s, _ in TOPICS]
 
+# The wider CCR vocabulary, honoured only when the project is declared CCR (iis_scm). There a bare
+# "CCR 1234", "the uncommitted queue" or "the Perforce ticket" can only mean InterSystems CCR.
+CCR_MODE_EXTRA = (r"\bCCR\b|change\s+control|control\s+de\s+cambios|\bItemSet\b|\bPerforce\b|"
+                  r"uncommitted\s+(queue|changes?)|cola\s+de\s+cambios")
 
-def _hits(prompt):
+
+def _topics(ccr_mode):
+    if not ccr_mode:
+        return TOPICS
+    return [(s, pat + "|" + CCR_MODE_EXTRA if s == "ccr-workflow" else pat) for s, pat in TOPICS]
+
+
+def _is_ccr(cwd):
+    try:
+        return bool(iis_scm and iis_scm.is_ccr(cwd))
+    except Exception:
+        return False
+
+
+def _hits(prompt, ccr_mode=False):
     """The skills this prompt routes to, in order: named ones first, then topics by rank.
 
     A named skill is never sliced off by MAX -- the user asked for it (#429). Topic hits fill the
@@ -97,7 +128,7 @@ def _hits(prompt):
     """
     named = [s for s, pat in NAMES if re.search(pat, prompt, re.I)]
     scored = [(len(re.findall(pat, prompt, re.I)), -i, s)
-              for i, (s, pat) in enumerate(TOPICS) if re.search(pat, prompt, re.I)]
+              for i, (s, pat) in enumerate(_topics(ccr_mode)) if re.search(pat, prompt, re.I)]
     topical = [s for _, _, s in sorted(scored, reverse=True) if s not in named]
     return named + topical[:max(0, MAX - len(named))]
 
@@ -166,7 +197,7 @@ def main():
     prompt = data.get("prompt") or ""
     if not isinstance(prompt, str) or not prompt:
         return
-    hits = _hits(prompt)
+    hits = _hits(prompt, _is_ccr(data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()))
     if not hits:
         return
     # Split by what is already in context. Only the reload imperative is suppressed; the topic
