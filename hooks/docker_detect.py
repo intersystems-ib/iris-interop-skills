@@ -5,7 +5,14 @@ When an interop tool returns DOCKER_REQUIRED, the instance is native/remote — 
 (iris_production, iris_test, lookup/credential) work over the HTTP/Atelier path. Surface a one-time
 note so the model retries over HTTP instead of giving up or re-trying with a container. Advisory only.
 """
-import sys, json
+import sys, json, os
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
 
 # Stable marker (#162): prepended, never woven into the prose, so a reword cannot
 # switch a corpus detector off. One grep for `[IIS-` finds every gate and guard.
@@ -31,7 +38,7 @@ def payload(r):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return
     resp = data.get("tool_response", data.get("tool_output", {}))

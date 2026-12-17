@@ -11,17 +11,12 @@ description: "Review an already-built IRIS Interoperability production against t
 > build skills alone; they do not carry the criteria, and a review without CR-1…CR-17 misses the
 > checks this plugin exists to make.
 
-> **A Stop hook enforces this pass.** When a session has written classes into IRIS, it blocks
-> once at the moment the model would stop: hard on **CR-12** (any class put into IRIS with no
-> file on disk), hard on **CR-15** (a hand BP whose `SendRequestAsync` leaves
-> `pResponseRequired` at 1 with no `OnResponse` override) — both mechanical, no judgement
-> involved — and once on "the conformance pass never ran". Answer it and stop again; the same
-> unresolved condition is never raised twice. It speaks
-> again only if you put NEW classes into IRIS and stop without reviewing them. It exists because this
-> instruction previously had *no* enforcement point — measured over 206 runs that produced
-> authored `.cls`, the `conformance-reviewer` agent was spawned **0 times**, while
-> `interop-builder`, whose instruction lives in the SessionStart hook, was spawned 79. The two
-> differed only in where they lived (#96).
+> **A Stop hook enforces this pass.** It blocks once when the model would stop: hard on **CR-12**
+> (a class put into IRIS with no file on disk) and **CR-15** (a hand BP whose `SendRequestAsync`
+> leaves `pResponseRequired` at 1 with no `OnResponse`), and once on "the pass never ran" — the
+> last only after a BS/BP/BO/DT/RUL/production or four classes exist (#449). Answer it and stop
+> again; the same unresolved condition is never raised twice. Without it the reviewer was spawned
+> **0 times in 206 runs** (#96).
 
 A built production can **compile and "pass tests"** and still be non-idiomatic. This skill defines the
 criteria a finished interop build is checked against, and the **review workflow**: surface findings →
@@ -45,11 +40,10 @@ re-plan from scratch and it never rewrites silently.
 
 1. **Scope.** Identify the classes built/changed this session (production XML, `.BS`/`.BP`/`.BO`/`.DT`/
    `.RUL`/`.MSG`/Tests). Read them from disk and/or via the IRIS MCP (`iris_doc`, `iris_production_item`).
-2. **Load the relevant skills** so you judge against their guidance, not memory: `iris-interop-skills:interop`
-   (router/naming), plus the component skills in play (`:bpl`, `:business-services`, `:transformations`,
-   `:alerting`, `:hl7-schemas`, `:messages`, `:tdd`), plus **`:message-search-debug`** — step 4d
-   below needs it, and it was missing from this list, which is why no review ever read the
-   operational state.
+2. **Load nothing else up front** — this file carries the criteria and step 4d's queries. When a
+   finding needs a component skill to decide, load the one the table's last column names (#449).
+2b. **Judge only what exists.** Before the production has a BS, a BO or a production class, report
+   only the criteria that apply and list the rest on one line as "not yet applicable" (#449).
 3. **Check every criterion below** (CR-1…CR-17) against the actual code. Cite `file:line` and the exact
    best-practice it meets or breaks.
 3b. **Re-check the criteria that depend on WIRING, not just on the classes you changed.** Some
@@ -110,16 +104,22 @@ re-plan from scratch and it never rewrites silently.
      registered definition, not the class file's XData, so a production that merely compiles reads as
      **zero items**. Zero items is not "no destinations configured" — it is "I read nothing".
 
-   And `Ens_Config.Item` **is** a queryable table: `interop` said otherwise until v1.24.0, and that
-   claim is why this step had no worked example for as long as it did.
 4d. **Count the traffic** (CR-17). A green `iris_test` and the message table are **two different
    pieces of evidence and you need both**: the test proves the path the test walked, and nothing else.
 
    ```
-   SELECT Status, COUNT(*) FROM Ens.MessageHeader GROUP BY Status
+   SELECT Status, COUNT(*) FROM Ens.MessageHeader
+     WHERE SessionId NOT IN (SELECT SessionId FROM Ens.MessageHeader
+                             WHERE SourceConfigName %STARTSWITH 'EnsLib.Testing')
+     GROUP BY Status
    SELECT TOP 10 TargetConfigName, COUNT(*) FROM Ens.MessageHeader WHERE Status = 8
+     AND SessionId NOT IN (SELECT SessionId FROM Ens.MessageHeader
+                           WHERE SourceConfigName %STARTSWITH 'EnsLib.Testing')
      GROUP BY TargetConfigName ORDER BY 2 DESC
    ```
+
+   **Exclude `EnsLib.Testing.*` sessions** (they read back as `ENSLIB.TESTING.*`): they are the
+   `%UnitTest` runs, deliberately failing cases included, and `iris_test` already judged them (#449).
 
    **Anchor on the total, not on a list of bad codes.** `9` (Completed) is the only terminal success,
    so the question is "what share is **not 9**" — a review that greps for `Status=8` lets Discarded,
@@ -155,7 +155,7 @@ single file's text; the rest need the agent's cross-file/semantic judgment.
 |---|---|---|---|---|
 | **CR-1** ⚙ | P1 | A pass-through `Ens.BusinessProcess` whose `OnRequest` only calls a DTL `.Transform()` then `SendRequestAsync()` — routing logic coded as a BP instead of declared. | Put the `transform` on the **MessageRouter rule's `<send>`** and target the BO directly; delete the intermediate BP. *(interop: "MessageRouter + rule, never a hand BP with `OnRequest`")* | `bpl`, `interop` |
 | **CR-2** ⚙ | P1 | A `Ens.BusinessService` + `EnsLib.File.InboundAdapter` that parses rows with `$Piece`/`ReadLine` in `OnProcessInput` — and sends **all rows in one session** instead of one per record. | Use **`EnsLib.RecordMap.Service.*` + a RecordMap** (delimited/fixed-width); one session per record. *(interop: "RecordMap, never a hand-rolled parser")* | `business-services` |
-| **CR-3** | P2 | Alert circuit present structurally but **not fed**: BOs without `AlertOnError`, Router without `AlertOnBadMessage`/`BadMessageHandler`, no `Ens.AlertRequest` on real failures. | `AlertOnError=1` on BOs; `AlertOnBadMessage=1` + `BadMessageHandler` on the RoutingEngine; emit `Ens.AlertRequest` on error paths. | `alerting` |
+| **CR-3** | P2 | Alert circuit present structurally but **not fed**: BOs without `AlertOnError`, Router without `AlertOnBadMessage`/`BadMessageHandler`, no `Ens.AlertRequest` on real failures. Not applicable until the production has a BS and a BO (#449). | `AlertOnError=1` on BOs; `AlertOnBadMessage=1` + `BadMessageHandler` on the RoutingEngine; emit `Ens.AlertRequest` on error paths. | `alerting` |
 | **CR-4** ⚙ | P2 | A DTL (`Ens.DataTransformDTL`) implemented as imperative `<code>` loops (`SetValueAt`/`GetValueAt`) with **no `<assign>`** — loses visual-editor round-trippability. | Express field/segment moves as `<assign property='target.{…}'>`; reserve `<code>` for genuinely procedural steps (Z-segments, lookups). | `transformations` |
 | **CR-5** ⚙ | P2 | An HL7 routing rule matching on raw `MSH:9.1`/`9.2` string equality with **no `docCategory`/`docName`/`source`** constraints. | Constrain by `docCategory`/`docName` (+ `source`) instead of positional `MSH:9.x` matches. | `bpl`, `hl7-schemas` |
 | **CR-6** ⚙ | P2 | A **generic** `EnsLib.MsgRouter.RoutingEngine` production item with **HL7 flowing into it** — any `EnsLib.HL7.*` service/process naming it in `TargetConfigNames`, or a rule using `EnsLib.HL7.MsgRouter.RuleAssist`. Key off the **production wiring**, not only the rule: the router is correct when built for a non-HL7 input and becomes a violation the moment an HL7 input is pointed at it, which is a *different* edit to a *different* component. A green end-to-end test cannot see it — the generic engine transports `EnsLib.HL7.Message` fine, it just loses schema validation in the rule editor and the `{MSH:9.1}` paths. | Use the HL7-specific `EnsLib.HL7.MsgRouter.RoutingEngine`. If the router must serve both HL7 and custom messages, split it — one router per message shape. | `bpl` |

@@ -12,10 +12,17 @@ approves a remediation item.
 
 ## The criteria are not in your memory — load them
 
-`Skill(iris-interop-skills:conformance-review)` is the **single source of truth** (criteria CR-1…CR-17).
-Load it first, then load the component skills for whatever is in the build so you judge against their
-guidance, not recollection: `iris-interop-skills:interop` (naming/router) plus `:bpl`,
-`:business-services`, `:transformations`, `:alerting`, `:hl7-schemas`, `:messages`, `:tdd` as applicable.
+`Skill(iris-interop-skills:conformance-review)` is the **single source of truth** (criteria CR-1…CR-17,
+and the queries the review runs). Load it first, and load nothing else up front. When a finding needs a
+component skill's guidance to decide, load the one the criteria table's last column names, then. Do not
+pre-load `interop` or `tdd`: in a classroom cohort that was about a quarter of each run's tokens and
+changed no verdict (#449).
+
+**Judge only what exists.** On a first pass (a message class and its test, no BS/BO/production yet),
+report the criteria that apply and list the rest on one line as "not yet applicable". CR-3 in
+particular applies only once the production has at least one BS and one BO. In the traffic count
+(CR-17), exclude sessions started by `EnsLib.Testing.*` by default: those are the test suite's own
+runs, deliberately failing cases included, and `iris_test` has already judged them.
 
 ## Order of work
 

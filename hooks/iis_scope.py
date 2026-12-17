@@ -106,6 +106,63 @@ def source_roots(root):
     return [os.path.normpath(root)]
 
 
+def _inside(child, parent):
+    """True when `child` is `parent` or lies below it. Pure path arithmetic, no I/O."""
+    try:
+        child, parent = os.path.realpath(child), os.path.realpath(parent)
+        return os.path.commonpath([child, parent]) == parent
+    except ValueError:
+        return False            # different drives on Windows
+
+
+def _has_source_marker(d):
+    return (os.path.isdir(os.path.join(d, "src"))
+            or os.path.isfile(os.path.join(d, SOURCE_ROOTS_FILE)))
+
+
+def resolve_root(data=None):
+    """The PROJECT root a disk-first check must search from -- never just the shell cwd (#446).
+
+    The hook payload's `cwd` FOLLOWS THE SHELL. Measured in a classroom cohort (18 students,
+    224 transcripts, plugin 1.134.0): once a model had run `cd src/<Pkg>/MSG` in an earlier Bash
+    call, the payload `cwd` was that subdirectory, `source_roots()` found no `src/` below it, and
+    the gates reported files as missing that were on disk -- [IIS-SRC-DISK] 13 of 18 blocks
+    false, [IIS-STOP-CR12] 10 of 10 false. One model diagnosed it itself ("the hook looks from
+    the working directory, which stayed in src/.../Tests/BO because of my cd").
+
+    Order, first hit wins:
+      1. `cwd` lies INSIDE `CLAUDE_PROJECT_DIR` -> the project dir. That is the `cd` case
+         exactly. The condition is containment, not "env var set": a payload whose `cwd` is
+         unrelated to the env var (a test harness, a second checkout) keeps its own `cwd`, so
+         nothing that worked before changes meaning.
+      2. `cwd` itself has a source root below it -> `cwd`, as before.
+      3. Walk UP from `cwd` to the nearest ancestor holding `src/` or
+         `.claude/iis-source-roots`. Stop after an ancestor that holds `.git` (the repo
+         boundary), and never climb to the home directory or the filesystem root -- `~/src` is
+         common and is nobody's project.
+      4. `cwd` unchanged.
+    """
+    data = data if isinstance(data, dict) else {}
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    cwd = data.get("cwd") or env or os.getcwd()
+    if env and os.path.isdir(env) and _inside(cwd, env):
+        return env
+    if scoped(cwd):
+        return cwd
+    home = os.path.realpath(os.path.expanduser("~"))
+    cur = os.path.realpath(cwd)
+    while True:
+        parent = os.path.dirname(cur)
+        if parent == cur or cur == home:
+            break
+        if cur != os.path.realpath(cwd) and _has_source_marker(cur):
+            return cur
+        if os.path.exists(os.path.join(cur, ".git")):
+            break
+        cur = parent
+    return cwd
+
+
 def _dedup(paths):
     seen, out = set(), []
     for p in paths:

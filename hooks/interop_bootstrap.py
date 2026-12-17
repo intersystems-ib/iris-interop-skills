@@ -8,6 +8,13 @@ being installed + instructed). This is the "make it available up front" half; th
 """
 import sys, json, os
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
+
 # Stable marker (#162): prepended, never woven into the prose. #115 detects "did any
 # hook run in this CLI at all" from this very message -- 318/318 claude runs carry it,
 # 0/676 codex and 0/289 opencode do -- so its text is load-bearing for a published
@@ -15,6 +22,10 @@ import sys, json, os
 MARKER = "[IIS-BOOTSTRAP] "
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import iis_scope                     # #446: the project root, not the shell cwd
+except Exception:
+    iis_scope = None
 try:
     import iis_scm
 except Exception:
@@ -54,15 +65,15 @@ def _msg(root=None):
     return (
     "iris-interop-skills active. For ANY IRIS Interoperability work, BEFORE writing classes: load "
     "Skill(iris-interop-skills:interop) (router) + Skill(iris-interop-skills:component-map) + "
-    "Skill(iris-interop-skills:tdd). To build or modify a whole component end-to-end, hand it to "
-    "Agent(subagent_type=\"iris-interop-skills:interop-builder\") instead of assembling it yourself; "
-    "to start a production and prove a message actually flowed, hand that to "
-    "Agent(subagent_type=\"iris-interop-skills:deploy-smoke-test\"). Both are AGENTS, not skills: a "
+    "Skill(iris-interop-skills:tdd). Optionally, hand a whole component to "
+    "Agent(subagent_type=\"iris-interop-skills:interop-builder\") — an AGENT, not a skill: a "
     "skill name is not a valid subagent_type. "
-    "On EVERY Agent(...) delegation here, pass run_in_background=false and wait for its "
-    "result: measured 3 of 3 in headless `claude -p` runs, an Agent call with the flag UNSET "
-    "starts in the background (Claude Code's own subagent_stats.started_in_background=1) and "
-    "the turn can end with the component half-built. "
+    "ANY Agent(...) delegation here MAY RUN IN THE BACKGROUND whatever you pass: when its result "
+    "is the \"Async agent launched\" notice, end your turn with one line saying what you are "
+    "waiting for, and act on the verdict when the <task-notification> arrives — never "
+    "declare done before it. If you set the flag, send it as a JSON boolean, "
+    "run_in_background: false, never the string \"false\" (measured: 34 of 34 calls that sent "
+    "the string ran in the background). "
     "Non-negotiable conventions (a PreToolUse gate will BLOCK violations): "
     "(1) name classes <Package>.<Tipo>.<Name> with Tipo in BS/BP/BO/DT/RUL/MSG — never "
     "Service/Operation/Process/Transform/Message. Class AND member names are letters and digits "
@@ -123,6 +134,8 @@ def _root(data):
     `cwd` is present on the SessionStart payload -- verified against real captured payloads, where
     it appears on every hook event -- and CLAUDE_PROJECT_DIR is the documented env fallback.
     """
+    if iis_scope is not None:
+        return iis_scope.resolve_root(data)          # #446: survives a `cd` into src/
     if isinstance(data, dict) and data.get("cwd"):
         return data["cwd"]
     return os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
@@ -135,7 +148,7 @@ def main():
     # a payload that will not parse must not cost the session its conventions.
     data = {}
     try:
-        parsed = json.load(sys.stdin)
+        parsed = read_payload()
         if isinstance(parsed, dict):
             data = parsed
     except Exception:

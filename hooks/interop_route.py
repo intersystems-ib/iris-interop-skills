@@ -27,6 +27,17 @@ import os, sys, json, re
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
+    from iis_io import read_payload      # #447: UTF-8 from the raw bytes, never the locale
+except Exception:
+    def read_payload():                  # a broken sibling must never cost the hook its payload
+        return json.load(sys.stdin)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import iis_scope                     # #446: the project root, not the shell cwd
+except Exception:
+    iis_scope = None
+try:
     import iis_scm
 except Exception:                                   # fail open: no mode means files mode
     iis_scm = None
@@ -191,13 +202,14 @@ def _loaded_skills(transcript_path):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        data = read_payload()
     except Exception:
         return
     prompt = data.get("prompt") or ""
     if not isinstance(prompt, str) or not prompt:
         return
-    hits = _hits(prompt, _is_ccr(data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()))
+    hits = _hits(prompt, _is_ccr(iis_scope.resolve_root(data) if iis_scope
+                                 else data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()))
     if not hits:
         return
     # Split by what is already in context. Only the reload imperative is suppressed; the topic
@@ -205,6 +217,12 @@ def main():
     loaded = _loaded_skills(data.get("transcript_path"))
     fresh = [s for s in hits if s not in loaded]
     already = [s for s in hits if s in loaded]
+    if not fresh:
+        # #451: every nominated body is already in context, so there is nothing to ask for. This
+        # variant was ~40% of 225 nudges in a classroom cohort and changed nothing; a line that is
+        # usually noise trains the model to skim the ones that are not. The delegation reminder it
+        # carried is also in the SessionStart bootstrap, and the mixed case below still says it.
+        return
 
     parts = ["This turn is about: " + ", ".join(hits) + "."]
     if fresh:

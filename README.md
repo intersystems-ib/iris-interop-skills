@@ -111,6 +111,11 @@ self-contained binary.
    the four **agents** (`interop-builder`, `deploy-smoke-test`, `introspect-dont-guess`,
    `conformance-reviewer` — auto-registered; see *Agents* below).
 
+   **Installed from inside a running session?** The skills, hooks and agents are not live until the
+   plugin is loaded. If a call fails with `Unknown skill: iris-interop-skills:interop`, run
+   `/reload-plugins` (or restart `claude`), then check `/plugin` shows it enabled. Until then the model
+   can still read a cached `SKILL.md`, but **no hook runs** — no gate, no bootstrap (#451).
+
 2. **Required — raise the skill-listing budget.** Claude Code reserves ~1% of context for each skill's
    name + description; with a full skill set the two longest descriptions (the `interop` router and `tdd`)
    can be evicted and **stop auto-triggering**. Add these two keys to your **own** settings —
@@ -282,7 +287,7 @@ guards are advisory.
 | `docker-detect` | `PostToolUse` | An interop tool returns `DOCKER_REQUIRED` | Reminds that the instance is native/remote — the tools work over HTTP; retry without `IRIS_CONTAINER`. |
 | `tdd-first-green` | `PostToolUse` | `iris_test` | Detects test-after-code: a test class whose **first ever** run is green never went red, so it proves nothing — asks for one currently-failing case. |
 | `src-drift-guard` | `PostToolUse` | `iris_doc(mode=put)` whose inline content differs from the file on disk; any mutating `iris_production_item` | Presence is not agreement: `src-before-iris` checks the file *exists*, this one notices the namespace has moved *ahead* of it. Tests run against the namespace, so nothing else signals the drift. |
-| `conformance-stop-gate` | `Stop` (**blocking**) | the moment the model would finish, in a session that wrote classes into IRIS | Refuses once on CR-12 (a class in IRIS with no file on disk) or on "the conformance pass never ran". Fires at most once per session. |
+| `conformance-stop-gate` | `Stop` (**blocking**) | the moment the model would finish, in a session that wrote classes into IRIS | Refuses once on CR-12 (a class in IRIS with no file on disk), on CR-15, or on "the conformance pass never ran" — the last only once a BS/BP/BO/DT/RUL/production or four classes exist (#449). A backgrounded reviewer counts when its completion notification arrives (#448). Fires at most once per unresolved condition. |
 
 **The enforcement layer is Claude Code only, and that is a deliberate scope decision (#115).**
 `hooks.json` is a Claude Code plugin mechanism. Measured structurally over a 1292-run corpus, the
