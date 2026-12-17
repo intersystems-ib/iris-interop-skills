@@ -124,6 +124,9 @@ sibling skill for each task. Always load `iris-interop-skills:tdd` as a companio
   once and caches it keyed on the exact `$PATH` (#451 item 6). The probe that rejects the Windows Store
   stub is a whole Python start, and it ran before every hook; an unkeyed cache pinned a pyenv shim and
   doubled the hook's time, so a different `PATH` means probe again. A new wrapper sources it.
+  A wrapper finds its directory with `DIR=${0%/*}`, **never `$(dirname "$0")`**: a command
+  substitution is a process start, and on Git Bash that was 59 of the 92 ms the wrapper still added
+  (median of 30 on the classroom image: 264 → 205 ms, bare Python 172). `test_hooks.py` asserts it.
   `hooks/iis_scm.py` is **not a hook** either — it answers "which source-control model is this
   project on", `files` (default) or `ccr`, from `IRIS_INTEROP_SCM` or a `.claude/iis-scm` fallback
   (#410). Under CCR the IRIS BASE namespace is the source of truth, so the disk-first gates invert:

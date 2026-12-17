@@ -2809,6 +2809,24 @@ shutil_copy(os.path.join(_HOOKS6, "tdd-enforcement.sh"), _part6)
 _o = subprocess.run(["/bin/sh", os.path.join(_part6, "tdd-enforcement.sh")], input=_pl6, capture_output=True,
                     text=True, env=dict(_env6, HOME=_h6c))
 check("resolver absent: silent no-op, exit 0", "'' 0", repr(_o.stdout) + " " + str(_o.returncode))
+# The wrapper finds its own directory by parameter expansion: $(dirname "$0") was a subshell plus a
+# dirname process on every call, and a process start is what Git Bash makes expensive. A wrong DIR
+# misses iis_python.sh and degrades to the silent no-op above, so each form is compared with the
+# bare hook's (non-empty) answer.
+check("no wrapper starts a process to find its directory", "[]",
+      str([f for f in _wr6 if any(l.startswith("DIR=") and ("$(" in l or "`" in l)
+                                  for l in open(os.path.join(_HOOKS6, f)).read().splitlines())]))
+_sp6 = os.path.join(_d6, "with space", "hooks")
+__import__("shutil").copytree(_HOOKS6, _sp6)
+for _label, _argv, _cwd in (
+        ("absolute path", ["/bin/sh", os.path.join(_sp6, "tdd-enforcement.sh")], _d6),
+        ("executed directly (shebang)", [os.path.join(_sp6, "tdd-enforcement.sh")], _d6),
+        ("bare name, run from hooks/", ["/bin/sh", "tdd-enforcement.sh"], _sp6),
+        ("./name, run from hooks/", ["/bin/sh", "./tdd-enforcement.sh"], _sp6),
+        ("relative path through ..", ["/bin/sh", "../hooks/tdd-enforcement.sh"], _sp6)):
+    _o = subprocess.run(_argv, input=_pl6, capture_output=True, text=True, cwd=_cwd, env=dict(_env6, HOME=_h6c))
+    check("DIR from %s (dir has a space): same output as the bare hook" % _label, repr(_direct6) + " 0",
+          repr(_o.stdout) + " " + str(_o.returncode))
 
 print("\n{} failure(s)".format(len(failures)))
 for f in failures:
