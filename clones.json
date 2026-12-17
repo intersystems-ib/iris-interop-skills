@@ -511,9 +511,13 @@
     "2026-12-15": {
       "count": 24,
       "uniques": 23
+    },
+    "2026-12-16": {
+      "count": 20,
+      "uniques": 12
     }
   },
-  "total_count": 6068,
-  "daily_uniques_sum": 1744,
-  "updated_at": "2026-12-16T14:28:20+00:00"
+  "total_count": 6088,
+  "daily_uniques_sum": 1756,
+  "updated_at": "2026-12-17T09:56:16+00:00"
 }
