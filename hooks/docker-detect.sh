@@ -2,7 +2,10 @@
 # PostToolUse non-Docker hint (iris-interop-skills, C4) — on a DOCKER_REQUIRED error, advise the
 # HTTP path. Thin wrapper so the hook JSON on stdin reaches Python. Resolves the interpreter as
 # python3 -> python -> py (Windows has no real `python3`, only a Store stub that must be rejected); no-op if none is on PATH.
-DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# ${0%/*}, not $(dirname "$0"): a command substitution is a process, and on Git Bash starting
+# one is most of what the wrapper costs. Claude Code runs "<root>"/hooks/<name>.sh, so $0 holds
+# a '/'; a bare name (sh <name>.sh run from hooks/) falls back to the current directory.
+DIR=${0%/*}; [ "$DIR" = "$0" ] && DIR=.
 # #451 item 6: the interpreter is resolved (and probed) once per machine, then cached.
 PY=
 [ -r "$DIR/iis_python.sh" ] && . "$DIR/iis_python.sh"
