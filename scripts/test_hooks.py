@@ -2602,7 +2602,10 @@ import interop_conformance_gate as _cg447  # noqa: E402
 check("xdata_xml_problem on a surrogate", "None",
       repr(_cg447.xdata_xml_problem("XData X", "<a>\udc8d</a>")))
 # Every wrapper exports the UTF-8 environment, and every hook reads through iis_io.
-_wr447 = [f for f in os.listdir(os.path.join(ROOT, "hooks")) if f.endswith(".sh")]
+# A wrapper is a .sh that execs a hook; iis_python.sh is SOURCED by them (#451 item 6), not a wrapper.
+_wr447 = [f for f in os.listdir(os.path.join(ROOT, "hooks"))
+          if f.endswith(".sh") and 'exec "$PY"' in open(os.path.join(ROOT, "hooks", f)).read()]
+check("there are eleven wrappers", "11", str(len(_wr447)))
 check("every *.sh exports PYTHONUTF8=1", "[]",
       str([f for f in _wr447 if "PYTHONUTF8=1" not in open(os.path.join(ROOT, "hooks", f)).read()]))
 _hk447 = [f for f in os.listdir(os.path.join(ROOT, "hooks"))
@@ -2711,6 +2714,101 @@ check("a different component still nudges", "NUDGE",
       _tdd451({"mode": "put", "name": "Demo.BO.Other.cls", "content": "x"}))
 check("no transcript_path: fails open", "NUDGE",
       _tdd451({"mode": "put", "name": "Demo.BO.Send.cls", "content": "x"}, tp=None))
+
+# ---------------------------------------------------------------------------------------------
+# #451 item 6: the interpreter probe ("$_path" -c '') is a whole Python start paid before every
+# hook's own start. hooks/iis_python.sh resolves it once and caches the path that passed.
+print("\n#451 item 6 -- interpreter resolved once, cached")
+_HOOKS6 = os.path.join(ROOT, "hooks")
+_wr6 = [f for f in os.listdir(_HOOKS6)
+        if f.endswith(".sh") and 'exec "$PY"' in open(os.path.join(_HOOKS6, f)).read()]
+check("every wrapper sources iis_python.sh", "[]",
+      str([f for f in _wr6 if '. "$DIR/iis_python.sh"' not in open(os.path.join(_HOOKS6, f)).read()]))
+check("no wrapper keeps its own probe loop", "[]",
+      str([f for f in _wr6 if "for _cand" in open(os.path.join(_HOOKS6, f)).read()]))
+
+_d6 = tempfile.mkdtemp(prefix="iis451-6-")
+_bin6 = os.path.join(_d6, "bin"); os.makedirs(_bin6)
+_log6 = os.path.join(_d6, "probe.log")
+_real6 = os.path.join(_bin6, "python")          # works, and logs every start
+with open(_real6, "w") as fh:
+    fh.write('#!/bin/sh\necho run >> "%s"\nexec "%s" "$@"\n' % (_log6, sys.executable))
+_stub6 = os.path.join(_bin6, "python3")         # the Windows Store stub: on PATH, exits 9009
+with open(_stub6, "w") as fh:
+    fh.write('#!/bin/sh\necho "Python was not found" >&2\nexit 9009\n')
+for _f in (_real6, _stub6):
+    os.chmod(_f, 0o755)
+_sys6 = "/usr/bin:/bin"                          # sh, mkdir, mv, rm -- and no python of ours
+_path6 = [_bin6 + ":" + _sys6]                   # the PATH _resolve6 uses unless told otherwise
+
+
+def _resolve6(home, path=None):
+    """Source the resolver in a clean shell; return (PY, probe starts, cached path or None)."""
+    if os.path.exists(_log6):
+        os.remove(_log6)
+    env = {"HOME": home, "PATH": path or _path6[0]}
+    r = subprocess.run(["/bin/sh", "-c", '. "%s"; printf "%%s" "$PY"' % os.path.join(_HOOKS6, "iis_python.sh")],
+                       capture_output=True, text=True, env=env)
+    starts = open(_log6).read().count("run") if os.path.exists(_log6) else 0
+    cache = os.path.join(home, ".claude", "iris-interop-skills", "python-path")
+    # line 1 is the PATH key, line 2 the interpreter
+    cached = open(cache).read().splitlines()[1] if os.path.exists(cache) else None
+    return r.stdout, starts, cached
+
+
+_h6 = os.path.join(_d6, "home"); os.makedirs(_h6)
+_py, _n, _c = _resolve6(_h6)
+check("cold: the stub python3 is skipped, python chosen", _real6, _py)
+check("cold: one probe start", "1", str(_n))
+check("cold: the probed path is cached", _real6, str(_c))
+_py, _n, _c = _resolve6(_h6)
+check("warm: same interpreter", _real6, _py)
+check("warm: NO probe start", "0", str(_n))
+# A different PATH is a different answer: re-probe, never reuse (it once pinned a slow pyenv shim).
+_bin6b = os.path.join(_d6, "bin-b"); os.makedirs(_bin6b)
+__import__("shutil").copy(_real6, os.path.join(_bin6b, "python3"))
+_py, _n, _c = _resolve6(_h6, _bin6b + ":" + _bin6 + ":" + _sys6)
+check("PATH changed: re-probed, the new first python3 chosen", os.path.join(_bin6b, "python3") + " 1",
+      "%s %d" % (_py, _n))
+_py, _n, _c = _resolve6(_h6, _bin6b + ":" + _bin6 + ":" + _sys6)
+check("...and warm again under that PATH", "0", str(_n))
+_cache6 = os.path.join(_h6, ".claude", "iris-interop-skills", "python-path")
+with open(_cache6) as fh:
+    _k6 = fh.readline().rstrip("\n")
+with open(_cache6, "w") as fh:
+    fh.write(_k6 + "\n" + os.path.join(_d6, "gone", "python") + "\n")
+_path6[0] = _bin6b + ":" + _bin6 + ":" + _sys6
+_real6 = os.path.join(_bin6b, "python3")
+_py, _n, _c = _resolve6(_h6)
+check("stale cache: re-probed", _real6 + " 1", "%s %d" % (_py, _n))
+check("stale cache: rewritten", _real6, str(_c))
+_h6b = os.path.join(_d6, "home-stub-only"); os.makedirs(_h6b)
+_stubdir6 = os.path.join(_d6, "stubonly"); os.makedirs(_stubdir6)
+shutil_copy = __import__("shutil").copy
+shutil_copy(_stub6, os.path.join(_stubdir6, "python3"))
+_py, _n, _c = _resolve6(_h6b, _stubdir6)        # nothing else: a runner's /usr/bin may hold a real python
+check("only a stub: PY is empty", "''", repr(_py))
+check("only a stub: nothing cached", "None", str(_c))
+# End to end: a real wrapper, cold then warm, answers exactly what the bare .py answers.
+_pl6 = json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Write",
+                   "tool_input": {"file_path": os.path.join(_d6, "src", "Demo", "BO", "Send.cls"),
+                                  "content": "Class Demo.BO.Send Extends Ens.BusinessOperation {}"}})
+_env6 = {"CLAUDE_PROJECT_DIR": _d6, "PATH": _bin6 + ":" + _sys6}
+_direct6 = subprocess.run([sys.executable, os.path.join(_HOOKS6, "tdd_enforcement.py")], input=_pl6,
+                          capture_output=True, text=True, env=dict(_env6, HOME=_d6)).stdout
+check("POSITIVE CONTROL: the bare hook nudges on this payload", "True", str("[IIS-TDD-NOTEST]" in _direct6))
+_h6c = os.path.join(_d6, "home-e2e"); os.makedirs(_h6c)
+for _round in ("cold", "warm"):
+    _o = subprocess.run(["/bin/sh", os.path.join(_HOOKS6, "tdd-enforcement.sh")], input=_pl6, capture_output=True,
+                        text=True, env=dict(_env6, HOME=_h6c))
+    check("wrapper %s: same output as the bare hook, clean exit" % _round, repr(_direct6) + " 0",
+          repr(_o.stdout) + " " + str(_o.returncode))
+# The resolver missing (a partial install) must leave the hook a no-op, not an error.
+_part6 = os.path.join(_d6, "partial"); os.makedirs(_part6)
+shutil_copy(os.path.join(_HOOKS6, "tdd-enforcement.sh"), _part6)
+_o = subprocess.run(["/bin/sh", os.path.join(_part6, "tdd-enforcement.sh")], input=_pl6, capture_output=True,
+                    text=True, env=dict(_env6, HOME=_h6c))
+check("resolver absent: silent no-op, exit 0", "'' 0", repr(_o.stdout) + " " + str(_o.returncode))
 
 print("\n{} failure(s)".format(len(failures)))
 for f in failures:

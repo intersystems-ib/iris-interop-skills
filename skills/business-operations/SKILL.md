@@ -168,7 +168,7 @@ Switch to UPSERT (`INSERT ... ON CONFLICT (paciente_id) DO NOTHING` / `DO UPDATE
 
 ## Common pitfalls
 
-- **`##class(Pkg.BO.X).%New()` to test the operation directly** → a BO does not instantiate. `Ens.BusinessOperation` declares no `%New`; a subclass returns `""`, and the error surfaces a line later as `<INVALID OREF>`. The adapter beside it *does* instantiate, which makes the BO look like the broken one. See `tdd` §"Pitfalls specific to Interop TDD".
+- **`##class(Pkg.BO.X).%New()` to test the operation directly** → with no argument it returns `""`, and the error surfaces a line later as `<INVALID OREF>`. Drive the adapter instead (§"Headless verification").
 - **Concatenating values into SQL strings** instead of parameterizing → injection and escaping bugs.
 - **Writing SQL from an assumed table name, then guessing again on `-30`** → see §"Resolve real table names BEFORE the first query" above.
 - **Forgetting `MessageMap`** → every request hits the default `OnMessage`, which must then dispatch by type by hand.
@@ -190,31 +190,29 @@ Switch to UPSERT (`INSERT ... ON CONFLICT (paciente_id) DO NOTHING` / `DO UPDATE
 
 ### Headless verification — no Portal, no Test link
 
-Step 3 above needs the Portal, which an agent does not have. Drive the **adapter** instead: the BO
-itself does not instantiate (`%New()` on a BO subclass returns `""` — see `tdd`), but
-`##class(EnsLib.SQL.OutboundAdapter).%New()` is the supported way to exercise the same settings
-headlessly.
+Step 3 above needs the Portal, which an agent does not have. Drive the **adapter** instead:
+`##class(EnsLib.SQL.OutboundAdapter).%New()` with the item's settings.
 
-**Precondition for a `jdbc:` DSN, and it is the one that bites:** the production must be **running**
-and must contain an `EnsLib.JavaGateway.Service` item whose name matches `JGService` character for
-character. `JGService` is required for all JDBC data sources, and the adapter *reuses that item's
-settings* to reach the JVM (ESQL §3.1). Without it:
+**The adapter needs a `BusinessHost`, and nothing says so** (#450). A BO sets it in a production; built
+by hand it is empty, and each path crashes in a frame naming neither your BO nor the adapter:
 
-```
-<INVALID OREF> 192 initAdapterJG+2^EnsLib.JavaGateway.Common.1
-```
+| symptom | cause |
+|---|---|
+| `<INVALID OREF> 192 initAdapterJG+2^EnsLib.JavaGateway.Common.1` on `OnInit()` | no host |
+| `Connect()` **fails** with `<SUBSCRIPT> ConnectedSet+3` on a DSN that **works** | no host |
+| `<INVALID OREF> OnConnectProxy+2` (`jdbc:` DSN) | `Connect()` without `OnInit()` |
+| `<INVALID OREF> Fetch+2` / `DropStatement+2^EnsLib.SQL.CommonJ.1` | result set alive past `Disconnect()` |
 
-That frame names neither your BO nor the adapter, so it reads as "the gateway is broken" and sends
-you rebuilding the gateway. Read it as **"I cannot find the JGService item"**. Filling `..BusinessHost`
-by hand does not help: `##class(EnsLib.Testing.Service).%New()` is a Business Service and returns `""`.
+A running production with the `JGService` item does **not** fix row 1 (measured). `%New()` with no
+argument returns `""`, so give the host a config name. Headless, `JGService = "%JDBC Server"` (the ELS)
+needs no production; an item name needs it running. `OnInit()` returns OK even on a dead DSN — check
+`Connect()`.
 
 Wrap the probe in a `[SqlProc]` and invoke it with `iris_query` (for the SQL function name see
 `interop` §"Calling a `[SqlProc]` — the name is not the class name"):
 
 ```objectscript
 /// Headless probe of the SAME adapter settings BO.WriteCensus uses.
-/// Requires the production RUNNING with an EnsLib.JavaGateway.Service item named
-/// exactly as JGService below (ESQL §3.1).
 ClassMethod ProbeMenus() As %String [ SqlProc ]
 {
     Set ada = ##class(EnsLib.SQL.OutboundAdapter).%New()
@@ -222,15 +220,15 @@ ClassMethod ProbeMenus() As %String [ SqlProc ]
     Set ada.JDBCDriver    = "org.postgresql.Driver"
     Set ada.JDBCClasspath = "C:\jdbc\postgresql-42.7.4.jar"
     Set ada.Credentials   = "CocinaAppCredentials"      // Ens.Config.Credentials record
-    Set ada.JGService     = "Util.JDBCGateway"          // the production ITEM name, not "%JDBC Server"
+    Set ada.JGService     = "%JDBC Server"
+    Set ada.BusinessHost  = ##class(Ens.BusinessProcess).%New("Probe")   // or your BO class + item name
     Set tSC = ada.OnInit()
-    Quit:$$$ISERR(tSC) "OnInit: "_$SYSTEM.Status.GetErrorText(tSC)
+    Set:$$$ISOK(tSC) tSC = ada.Connect(5)
+    If $$$ISERR(tSC) { Do ada.Disconnect()  Quit "Connect: "_$SYSTEM.Status.GetErrorText(tSC) }
     Set tSC = ada.ExecuteQuery(.rs, "SELECT COUNT(*) AS n FROM public.menus")
-    If $$$ISERR(tSC) {
-        Do ada.Disconnect()
-        Quit "ExecuteQuery: "_$SYSTEM.Status.GetErrorText(tSC)
-    }
+    If $$$ISERR(tSC) { Do ada.Disconnect()  Quit "ExecuteQuery: "_$SYSTEM.Status.GetErrorText(tSC) }
     Set n = $Select(rs.Next(.tSC): rs.Get("n"), 1: "?")   // EnsLib.SQL.GatewayResultSet, ESQL §9.3-9.4
+    Kill rs                                              // before Disconnect
     Do ada.Disconnect()
     Quit "rows="_n
 }
