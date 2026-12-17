@@ -1,55 +1,59 @@
-/// Rule: BestPractices_Interop_IRIS.md §6.21 "Driving `EnsLib.SQL.OutboundAdapter` headless: `Connect()` is the entry point, `OnInit()` is a trap"
-/// Validity: Verified against IRIS for Health Community 2026.1 — compiled, and every failure mode below RUN.
-/// Severity: High (the natural call order raises an exception that names nothing you wrote).
+/// Rule: BestPractices_Interop_IRIS.md §6.21 "Driving `EnsLib.SQL.OutboundAdapter` headless: give it a `BusinessHost`, then `OnInit()`"
+/// Validity: Verified against IRIS for Health Community 2026.2 (Build 221U) — compiled, and RUN against a
+/// working and a broken DSN on BOTH stacks (#450). The 2026.1 version of this file was wrong; see below.
+/// Severity: High (without a host, a WORKING connection is reported as a failed one).
 ///
 /// Pattern: probe a SQL outbound connection from outside a production — from a `[SqlProc]`, a terminal,
 /// an MCP call — so a DSN, a credential set and a driver can be checked before any interop item exists.
 ///
-/// THE CALL ORDER IS `%New()` -> `Connect()` -> `Do ..Disconnect()`. **Do not call `OnInit()`.**
-/// Measured, with no production running:
+/// THE CALL ORDER IS: settings -> `BusinessHost` -> `OnInit()` -> `Connect()` / work -> `Kill rs` ->
+/// `Do ..Disconnect()`.
 ///
-///     JGService untouched (the default)   OnInit() RAISES <INVALID OREF>
-///                                         at initAdapterJG+2^EnsLib.JavaGateway.Common.1
-///     JGService = ""                      the SAME raise -- assigning the default changes nothing
-///     JGService = "SomeGatewayItem"       returns a %Status: <Ens>ErrGeneral: No Config Item found
-///                                         for 'SomeGatewayItem' in Production '...' ; SQLCODE=100
+/// THE ADAPTER NEEDS A HOST OBJECT, AND NOTHING SAYS SO. Inside a production the Business Operation sets
+/// `..BusinessHost` on its adapter. Built by hand it is empty, and the adapter dereferences it in three
+/// places -- each crash names a different frame and none names the missing host:
 ///
-/// Read the first two rows carefully. `OnInit()` **raises** rather than returning, so `$$$ISERR(tSC)`
-/// never sees it -- the exception unwinds past your error handling. And the location names
-/// `EnsLib.JavaGateway.Common`, which is neither your Business Operation, nor
-/// `EnsLib.SQL.OutboundAdapter`, nor the `JGService` setting that actually caused it. The empty value is
-/// the worse case *and* it is the default, so the well-behaved status is the one you have to opt into.
+///     OnInit()                 RAISES <INVALID OREF> initAdapterJG+2^EnsLib.JavaGateway.Common.1
+///                              (..BusinessHost.%GetParameter("LOGCONNECTIONS"))
+///     Connect() that SUCCEEDS  returns <Ens>ErrOutConnectException / ErrOutConnectFailed wrapping
+///                              <SUBSCRIPT> ConnectedSet+3^EnsLib.SQL.Common.1 -- the connection opened,
+///                              then the job-monitor update keyed on ..BusinessHost.%ConfigName crashed
+///     ExecuteQuery afterwards  <INVALID OREF> Prepare+1^EnsLib.SQL.CommonJ.1
 ///
-/// `Connect()` NEEDS NONE OF THAT. It returns a `%Status` and, for ODBC, never touches the Java Gateway:
+/// The second row is the dangerous one: on a DSN that works, the probe answers "connect failed". Measured
+/// on 2026.2 with a working ODBC DSN and a working JDBC DSN (IRIS as its own target), one fresh process
+/// per cell; this class as written answers "OK" for both and a named cause for an absent DSN, a missing
+/// JDBCDriver and an unknown credential set:
 ///
-///     DSN = "PlainName"        <Ens>ErrOutConnectFailed: ODBC Connect failed for 'PlainName' / ''
-///                             ... #6022 Gateway failed: SQLConnect ... SQLState (IM002)
-///                             [iODBC][Driver Manager] Data source name not found
-///     DSN = "jdbc:x://h/d"    <Ens>ErrOutConnectFailed: JDBC Connect failed for 'jdbc:x://h/d' / ''
-///                             ... Unable to connect with empty JDBCDriver setting value
+///                           no host                              host set
+///     ODBC  OnInit()        raises initAdapterJG+2               rows=3
+///     ODBC  Connect()       "connect failed" (ConnectedSet+3)    rows=3
+///     JDBC  OnInit()        raises initAdapterJG+2               rows=3
+///     JDBC  Connect() only  "connect failed" (OnConnectProxy+2)  the SAME -- JDBC needs OnInit, host or not
 ///
-/// So **the DSN text alone decides the route**: a `jdbc:` prefix goes to JDBC and then needs a
-/// `JDBCDriver`; anything else is treated as an ODBC DSN name that must be registered with the host's
-/// driver manager. `DSN = "FHIRTEST"` does NOT mean "the local namespace" -- it means an ODBC DSN of
-/// that name, and it fails with IM002 if none is registered.
+/// Any object that answers %GetParameter and %ConfigName will do. `%New()` on a host class with NO
+/// argument returns "" -- give it a config name: `##class(Ens.BusinessProcess).%New("SqlProbe")`, or
+/// your own BO class with its item name, `##class(Pkg.BO.X).%New("BO.X")`. Both measured; the item does
+/// not have to exist.
 ///
-/// `Disconnect` IS VOID, and that is the second trap. Measured on both `EnsLib.SQL.Common` and
-/// `EnsLib.SQL.OutboundAdapter`: `ReturnType` is empty, while `Connect` and `ExecuteQuery` both return
-/// `%Library.Status`. So:
+/// THE 2026.1 VERSION SAID "CALL Connect(), NEVER OnInit()". That was measured only on connections that
+/// FAILED, where Connect never reaches ConnectedSet, and it is wrong both ways: for JDBC, OnInit is what
+/// creates the Java gateway object, so Connect without it fails at OnConnectProxy+2 even with a host.
 ///
-///     Do ..Disconnect()            on a never-connected adapter: returns normally, Connected = 0
-///     Set tSC = ..Disconnect()     RAISES <COMMAND>
+/// JGService FOR A jdbc: DSN. Headless, it may name the External Language Server itself (`%JDBC Server`):
+/// `initJG` checks `$system.external.serverExists(JGService)` first and then needs NO production -- measured,
+/// rows=3 with no production running. Naming a production ITEM (`Util.JDBCGateway`) instead needs that
+/// production RUNNING; stopped, OnInit returns "No Config Item found for 'Util.JDBCGateway'". A production
+/// item still names the item (ESQL §3.1, see business-operations references/jdbc-sql.md).
 ///
-/// The mistake is natural precisely because every other method here returns a status. Nothing catches it
-/// at compile time either -- see §6.20 on why a typed declaration is not a check.
+/// THE DSN TEXT ALONE PICKS THE STACK, measured: a `jdbc:` prefix goes to JDBC and then needs `JDBCDriver`
+/// ("Unable to connect with empty JDBCDriver setting value"); anything else is an ODBC DSN name that must
+/// be registered with the driver manager ("SQLState (IM002) Data source name not found").
+/// `DSN = "FHIRTEST"` does NOT mean "the local namespace".
 ///
-/// `ExecuteQuery` WITHOUT A SUCCESSFUL CONNECT returns a status wrapping someone else's crash:
-/// `<Ens>ErrException: <INVALID OREF>ExecuteQueryParmArray+4^EnsLib.SQL.Common.1`. Check the Connect
-/// status before querying; the adapter will not do it for you.
-///
-/// ONE MORE THING THE ERROR TEXT WILL LIE ABOUT. `OnInit()`'s status names a production
-/// (`in Production 'X'`) even when **no production is running** -- that is the last *configured*
-/// production, read from config. Do not read it as evidence that something is up.
+/// `Disconnect` IS VOID: `Do ..Disconnect()` is safe even unconnected; `Set tSC = ..Disconnect()` RAISES
+/// <COMMAND>. And DO NOT READ A RESULT SET AFTER Disconnect: `rs.Next()` then raises
+/// <INVALID OREF> Fetch+2^EnsLib.SQL.CommonJ.1. Kill the result set first, then disconnect.
 Class Example.UTL.SqlProbe Extends %RegisteredObject
 {
 
@@ -59,9 +63,11 @@ Parameter TIMEOUT As INTEGER = 5;
 /// Probe a DSN and report in one line. Callable from SQL, so a connection can be checked with no
 /// production, no Business Operation and no Terminal:
 ///     SELECT Example_UTL.SqlProbe_Check('MyDsn', 'MyCredentialSet')
+///     SELECT Example_UTL.SqlProbe_Check('jdbc:postgresql://db:5432/app', 'AppCreds',
+///                                        'org.postgresql.Driver', '/jdbc/postgresql.jar')
 /// Returns a human-readable verdict rather than a %Status, because the caller here is a person or a
 /// tool reading one cell, not code branching on it.
-ClassMethod Check(pDsn As %String, pCredentials As %String = "") As %String [ SqlProc ]
+ClassMethod Check(pDsn As %String, pCredentials As %String = "", pJDBCDriver As %String = "", pJDBCClasspath As %String = "", pJGService As %String = "%JDBC Server") As %String [ SqlProc ]
 {
     #Dim tAdapter As EnsLib.SQL.OutboundAdapter
     Try {
@@ -71,7 +77,18 @@ ClassMethod Check(pDsn As %String, pCredentials As %String = "") As %String [ Sq
         }
         Set tAdapter.DSN = pDsn
         If pCredentials '= "" { Set tAdapter.Credentials = pCredentials }
-        // Connect(), NOT OnInit(). OnInit() raises <INVALID OREF> out here -- see the class header.
+        If ..Route(pDsn) = "JDBC" {
+            Set tAdapter.JDBCDriver = pJDBCDriver
+            Set tAdapter.JDBCClasspath = pJDBCClasspath
+            Set tAdapter.JGService = pJGService
+        }
+        // The host a production would have set. Without it a WORKING connection reports as failed.
+        Set tAdapter.BusinessHost = ##class(Ens.BusinessProcess).%New("SqlProbe")
+        Set tSC = tAdapter.OnInit()
+        If $$$ISERR(tSC) {
+            Do tAdapter.Disconnect()
+            Return "NO: " _ ..Route(pDsn) _ " init failed -- " _ $System.Status.GetErrorText(tSC)
+        }
         Set tSC = tAdapter.Connect(..#TIMEOUT)
         If $$$ISERR(tSC) {
             // `Do`, not `Set`: Disconnect is VOID and assigning it raises <COMMAND>.

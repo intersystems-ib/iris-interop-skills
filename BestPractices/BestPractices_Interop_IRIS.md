@@ -3568,28 +3568,48 @@ the production to assert that the circuit fires and carries the right text.
 
 ---
 
-### 6.21 Driving `EnsLib.SQL.OutboundAdapter` headless: `Connect()` is the entry point, `OnInit()` is a trap
+### 6.21 Driving `EnsLib.SQL.OutboundAdapter` headless: give it a `BusinessHost`, then `OnInit()`
 
-To check a DSN, a credential set or a driver before any interop item exists, you can build the adapter
-directly. The order that looks right — `%New()`, `OnInit()`, then work — does not work, and it fails in
-the least helpful way available.
+To check a DSN, a credential set or a driver before any interop item exists — or to verify a SQL BO's
+statements from a test — you can build the adapter directly. **It needs a host object, and nothing says
+so.** Inside a production the Business Operation sets `..BusinessHost` on its adapter; built by hand it is
+empty, and the adapter dereferences it in three places, each crash naming a different frame and none
+naming the host:
 
-**`OnInit()` raises rather than returning.** Measured with no production running:
-
-| `JGService` | result |
+| call, no host | what you get |
 |---|---|
-| untouched (the default) | **raises** `<INVALID OREF>` at `initAdapterJG+2^EnsLib.JavaGateway.Common.1` |
-| assigned `""` | the **same** raise — assigning the default changes nothing |
-| assigned a name | returns a `%Status`: `<Ens>ErrGeneral: No Config Item found for '...' in Production '...'` |
+| `OnInit()` | **raises** `<INVALID OREF>` at `initAdapterJG+2^EnsLib.JavaGateway.Common.1` — the line is `..BusinessHost.%GetParameter("LOGCONNECTIONS")` |
+| `Connect()` on a DSN that **works** | a status saying the connect **failed**: `<Ens>ErrOutConnectException` / `ErrOutConnectFailed` wrapping `<SUBSCRIPT> ConnectedSet+3^EnsLib.SQL.Common.1` — the connection opened, then the job-monitor update keyed on `..BusinessHost.%ConfigName` crashed |
+| `ExecuteQuery` after that | `<INVALID OREF> Prepare+1^EnsLib.SQL.CommonJ.1` |
 
-Two things make this expensive. It **raises**, so `$$$ISERR(tSC)` never sees it and the exception unwinds
-past error handling written for a status. And the location names `EnsLib.JavaGateway.Common` — not your
-Business Operation, not `EnsLib.SQL.OutboundAdapter`, and not the `JGService` setting that caused it. The
-empty value is both the worse failure *and* the default, so the reportable status is the one you have to
-opt into.
+The second row is the expensive one: **a working DSN is reported as a failed one**, so the developer goes
+off to debug a connection that is fine. Measured on 2026.2 against a working ODBC DSN and a working JDBC
+DSN (IRIS as its own target), one fresh process per cell:
 
-**`Connect()` needs none of it.** It returns a `%Status`, names the DSN that failed, and for ODBC never
-touches the Java Gateway. So the headless order is `%New()` → `Connect()` → `Do ..Disconnect()`.
+| | no host | host set |
+|---|---|---|
+| ODBC `OnInit()` → query | raises `initAdapterJG+2` | rows returned |
+| ODBC `Connect()` → query | "connect failed" (`ConnectedSet+3`) | rows returned |
+| JDBC `OnInit()` → query | raises `initAdapterJG+2` | rows returned |
+| JDBC `Connect()` only | "connect failed" (`OnConnectProxy+2`) | the **same** — JDBC needs `OnInit()` |
+
+**The host.** Anything that answers `%GetParameter` and `%ConfigName`. `%New()` on a host class with **no
+argument returns `""`** — pass a config name: `##class(Ens.BusinessProcess).%New("SqlProbe")`, or the BO's
+own class with its item name, `##class(Pkg.BO.X).%New("BO.X")`. Both measured; the item need not exist.
+`##class(Ens.Host).GetShadowInstance("<item>")` also works, but only while a production containing that
+item is running.
+
+**The order**: settings → `BusinessHost` → `OnInit()` → `Connect()` or the statements → `Kill rs` →
+`Do ..Disconnect()`. `OnInit()` is required for JDBC — it is what creates the Java gateway object — and
+harmless for ODBC. **It returns `$$$OK` even on a dead DSN**: with `StayConnected = -1` it tries to connect
+and only logs a warning, so a probe must check `Connect()`'s status, not `OnInit()`'s.
+
+**`JGService` for a `jdbc:` DSN, headless.** It may name the External Language Server itself
+(`%JDBC Server`): `initJG` tries `$system.external.serverExists(JGService)` first, and then needs **no
+production** — measured, rows returned with none running. Naming a production item (`Util.JDBCGateway`)
+needs that production **running**; stopped, `OnInit()` returns `No Config Item found for
+'Util.JDBCGateway' in Production '…'`. That production name is the last *configured* one, read from
+config — not evidence that anything is up. A production BO still names the item (ESQL §3.1).
 
 **The DSN text alone picks the driver stack**, measured:
 
@@ -3598,35 +3618,28 @@ touches the Java Gateway. So the headless order is `%New()` → `Connect()` → 
 | `PlainName` | ODBC | `#6022 Gateway failed: SQLConnect` … `SQLState (IM002)` *Data source name not found* |
 | `jdbc:x://h/d` | JDBC | `Unable to connect with empty JDBCDriver setting value` |
 
-A `jdbc:` prefix goes to JDBC and then needs `JDBCDriver`; anything else is an ODBC DSN name that must be
-registered with the host's driver manager. **`DSN = "FHIRTEST"` does not mean "the local namespace"** — it
-means an ODBC DSN of that name, and it fails with IM002 if none is registered.
+**`DSN = "FHIRTEST"` does not mean "the local namespace"** — it means an ODBC DSN of that name.
 
-**`Disconnect` is void, and that is the second trap.** Measured on both `EnsLib.SQL.Common` and
-`EnsLib.SQL.OutboundAdapter`, `ReturnType` is empty, while `Connect` and `ExecuteQuery` both return
-`%Library.Status`:
+**`Disconnect` is void.** `Do ..Disconnect()` is safe even unconnected; `Set tSC = ..Disconnect()` raises
+`<COMMAND>` (`ReturnType` is empty, while `Connect` and `ExecuteQuery` return `%Library.Status` — §6.20 on
+why nothing catches it at compile time). **Do not read a result set after `Disconnect()`**: `rs.Next()`
+then raises `<INVALID OREF> Fetch+2^EnsLib.SQL.CommonJ.1`. Kill it first. A `DropStatement+2^EnsLib.SQL.CommonJ.1` raise on
+`Kill rs` (8 times in #450) means a connection still flagged open whose Java proxy is gone. On 2026.2 no
+`Kill`/`Disconnect` order reproduces it — the result set's destructor checks `Connected` first — only
+clearing the proxy by hand does. Killing the result set before `Disconnect()` costs nothing on any version.
 
-```
-Do ..Disconnect()          on a never-connected adapter: returns normally, Connected = 0
-Set tSC = ..Disconnect()   RAISES <COMMAND>
-```
+**Why the 2026.1 version of this section said the opposite** ("`Connect()` is the entry point, `OnInit()`
+is a trap"): every arm was measured on a DSN that **failed**, where `Connect()` returns before
+`ConnectedSet`, and no arm set a host — so the raise was blamed on an empty `JGService`. A `JGService`
+naming an unresolvable item returns a status only because `initJG` fails before the host is reached. A
+classroom cohort then met it at scale (#450): 24 `initAdapterJG` raises across 16 students, 15 of 20
+adapter-direct JDBC attempts failed, and the 2 that worked were the ones that set a host.
 
-The mistake is natural precisely because every *other* method here returns a status — and nothing catches
-it at compile time either, for the reason §6.20 gives.
-
-**`ExecuteQuery` before a successful connect** returns a status wrapping someone else's crash:
-`<Ens>ErrException: <INVALID OREF>ExecuteQueryParmArray+4^EnsLib.SQL.Common.1`. Check the `Connect`
-status yourself; the adapter will not.
-
-**And one thing the error text will lie about.** `OnInit()`'s status names a production (`in Production
-'X'`) even when none is running — that is the last *configured* production, read from config. It is not
-evidence that anything is up.
-
-- **Source.** Verified against IRIS for Health Community 2026.1, 2026-09-19: the three `JGService` states,
-  both DSN routes, `Disconnect` via `Do` and via `Set`, and `ExecuteQuery` unconnected — all run, with the
-  production confirmed stopped (`IsProductionRunning() = 0`) for the `OnInit` matrix.
-- **Validity.** Still valid.
-- **Severity.** High — the natural call order raises an exception naming nothing the caller wrote.
+- **Source.** Verified against IRIS for Health Community 2026.2 (Build 221U), 2026-12-17: both stacks
+  against working DSNs, the host × entry-point matrix above, `JGService` as ELS name and as item with the
+  production stopped and running, result-set and `Disconnect` orderings. Adapter source read for each frame.
+- **Validity.** Still valid. Corrects the 2026.1 version.
+- **Severity.** High — without a host, a working connection is reported as a failed one.
 - **Example.** `examples/ch06_adapters/sql-adapter-headless-probe.cls`,
   `examples/ch06_adapters/tdd-sql-adapter-headless.cls`
 
