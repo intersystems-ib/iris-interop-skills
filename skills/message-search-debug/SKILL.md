@@ -33,10 +33,10 @@ Headless, the same four map onto `iris_interop_query` (`what=messages` / `trace`
 plus `iris_message_body` for the payload — see §"Worked example — triage a failed message" for the
 order to call them in.
 
-**A Visual Trace link for the user:** `/csp/sys/exp/EnsPortal.VisualTrace.zen?SESSIONID=<n>&$NAMESPACE=<NS>`,
-or the same page under `$SYSTEM.CSP.GetDefaultApp("<NS>")`; `/csp/<ns>/…` is a 404. Add the web-server
-prefix if the instance has one (`/irishealth/…`). The user logs in to the Portal first. The Message
-Viewer takes no session parameter, so it cannot be linked pre-filtered.
+**A Visual Trace link for the user:** `<app>/EnsPortal.VisualTrace.zen?SESSIONID=<n>`, `<app>` being
+`$SYSTEM.CSP.GetDefaultApp("<NS>")` (IRIS for Health: `/csp/healthshare/<ns>`). **Not**
+`/csp/sys/exp/…?$NAMESPACE=` — 404 "invalid action" even logged in (#445). Add any web-server prefix
+(`/irishealth/…`); the user logs in first. The Message Viewer takes no session parameter.
 
 ## Runtime queries from Claude — use the typed MCP tool, never guess SQL
 
