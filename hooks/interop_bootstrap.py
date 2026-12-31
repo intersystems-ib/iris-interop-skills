@@ -65,7 +65,9 @@ def _msg(root=None):
     return (
     "iris-interop-skills active. For ANY IRIS Interoperability work, BEFORE writing classes: load "
     "Skill(iris-interop-skills:interop) (router) + Skill(iris-interop-skills:component-map) + "
-    "Skill(iris-interop-skills:tdd). Optionally, hand a whole component to "
+    "Skill(iris-interop-skills:tdd). This covers interoperability components "
+    "(BS/BP/BO/DTL/rule/message); routine and global code with no production follows the "
+    "iris-legacy skills instead, when that pack is installed. Optionally, hand a whole component to "
     "Agent(subagent_type=\"iris-interop-skills:interop-builder\") — an AGENT, not a skill: a "
     "skill name is not a valid subagent_type. "
     "ANY Agent(...) delegation here MAY RUN IN THE BACKGROUND whatever you pass: when its result "
@@ -108,7 +110,9 @@ def _msg(root=None):
     "RecordMap / CSV / file or TCP inbound -> business-services; SQL-JDBC / HTTP / file outbound "
     "-> business-operations; MessageRouter or routing rule -> bpl; lookup tables -> lookup-tables; "
     "looking at a running production -> message-search-debug. And when you delegate to a subagent, "
-    "repeat the Skill(...) calls in ITS prompt — this message does not reach subagents."
+    "repeat the Skill(...) calls in ITS prompt — this message does not reach subagents. "
+    "Exception: conformance-reviewer loads its own criteria skill first, so name no skills in "
+    "its prompt."
 )
 
 
