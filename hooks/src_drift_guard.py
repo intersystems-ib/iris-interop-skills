@@ -47,6 +47,10 @@ try:
     import iis_scm
 except Exception:
     iis_scm = None      # same rule: a broken sibling leaves the default (git) behaviour
+try:
+    import iis_runtime
+except Exception:
+    iis_runtime = None
 
 # Same exemption as src_before_iris: these are produced in the namespace by design and
 # exported afterwards, so the disk copy legitimately lags until the export step.
@@ -135,7 +139,7 @@ def project_root():
     return os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 
 
-def disk_path(root, cls):
+def disk_path(root, cls, server=None):
     """The file for this class under the project's SOURCE ROOTS, or None.
 
     Atelier nested layout, plus the legacy flat form. Scoped via iis_scope since #401: this
@@ -152,7 +156,7 @@ def disk_path(root, cls):
         return None
     tail = "/" + "/".join(cls.split(".")) + ".cls"
     flat = "/" + cls + ".cls"
-    for path in iis_scope.walk_files(root):
+    for path in iis_scope.walk_files(root, server=server):
         norm = path.replace("\\", "/")
         if norm.endswith(tail) or norm.endswith(flat):
             return norm
@@ -166,7 +170,7 @@ def emit(msg):
     sys.exit(0)
 
 
-def check_doc(ti, resp):
+def check_doc(ti, resp, server=None):
     if ti.get("mode") != "put":
         return                                   # get/delete/compile are not drift
     content = ti.get("content")
@@ -178,7 +182,7 @@ def check_doc(ti, resp):
     if not reached_iris(resp):
         return                                   # blocked or refused -> the namespace did not move
     cls = re.sub(r"\.cls$", "", name, flags=re.I)
-    path = disk_path(project_root(), cls)
+    path = disk_path(project_root(), cls, server)
     if path is None:
         return                                   # absent, not divergent -- src_before_iris owns it
     try:
@@ -190,6 +194,12 @@ def check_doc(ti, resp):
         return                                   # tree and namespace agree
 
     rel = os.path.relpath(path, project_root()).replace("\\", "/")
+    if iis_scm is not None and iis_scm.iris_truth(project_root(), server):
+        emit(
+            "Local copy behind: `" + rel + "` no longer holds what you just put into IRIS as `" +
+            cls + "`. IRIS is the source of truth in this project, so bring the copy along: write "
+            "the same content to `" + rel + "`. Never the other way round."
+        )
     emit(
         "Source drift: `" + cls + "` now differs between IRIS and disk. The content you just "
         "put is NOT what `" + rel + "` contains, so the namespace has moved ahead of the tree.\n\n"
@@ -234,21 +244,26 @@ def check_production_item(ti, resp):
     )
 
 
-def _ccr(data):
-    """True when this project uses CCR (#410), so this guard must stay quiet.
+def _quiet(server, production_item):
+    """True when this guard has nothing true to say in the project's source-control mode.
 
-    BOTH of its warnings assume the git model and are wrong under CCR. The doc warning compares a
-    put against a local file, but the namespace is the truth there and "make them agree" invites
-    putting the stale local copy back. The production warning tells the model to pull the class to
-    `src/`, and CCR exports productions DECOMPOSED into PTD items, so there is no local
-    Production.cls to be stale.
+    Both warnings were written for the git model (#410). Under CCR both are wrong: the namespace is
+    the truth, "make them agree" invites putting the stale local copy back, and CCR exports
+    productions DECOMPOSED into PTD items, so there is no local Production.cls to be stale.
 
-    Inverting them ("your local copy is behind the server") would need server state a hook cannot
-    see, so silence is the honest option rather than a guess.
+    In iris-dev's `server` and `none` modes (2.0) the doc warning still has one true form -- the
+    local copy is behind IRIS -- so check_doc rewords it. It stays quiet when iris-dev keeps the
+    copy itself: in the `inside` layout (IRIS's hooks write it, and the project denies the edit),
+    and with uploadOnSave (writing the file would send it straight back). A production item changed
+    in the namespace reaches the copy at iris-dev's next refresh, so nothing is asked for it.
     """
     if iis_scm is None:
         return False
-    return iis_scm.is_ccr(project_root())
+    root = project_root()
+    if not iis_scm.iris_truth(root, server):
+        return False
+    return (production_item or iis_scm.is_ccr(root, server) or iis_scm.inside(root, server)
+            or iis_scm.uploads(root, server))
 
 
 def main():
@@ -258,17 +273,18 @@ def main():
         return                                   # never disturb a session on a hook bug
     if isinstance(data, dict):
         _PAYLOAD.update(data)
-    if _ccr(data):
-        return                                   # #410: both warnings assume git -- see _ccr
     tool = str(data.get("tool_name") or "")
     ti = data.get("tool_input", {}) or {}
     resp = data.get("tool_response", data.get("tool_output", {}))
     if not isinstance(ti, dict):
         return
+    server = iis_runtime.server_of(project_root(), ti) if iis_runtime is not None else None
+    if _quiet(server, tool.endswith("iris_production_item")):
+        return
     if tool.endswith("iris_production_item"):
         check_production_item(ti, resp)
     elif tool.endswith("iris_doc"):
-        check_doc(ti, resp)
+        check_doc(ti, resp, server)
 
 
 if __name__ == "__main__":

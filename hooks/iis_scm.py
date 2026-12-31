@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which source-control model this project uses — `files` (default) or `ccr` (#410).
+"""Which side holds the truth in this project: `files` (default), `ccr`, `server` or `none`.
 
 WHY. The plugin assumes FILE-BASED source control: code lives in `src/`, is pushed to IRIS, and
 is committed to git. Four hooks enforce that and the bootstrap states it as rule 7, "THE FILESYSTEM
@@ -12,7 +12,22 @@ So a CCR session with this plugin enabled is blocked on its first edit, and noth
 conflicting gates off: the hooks read only IRIS_INTEROP_HOOK_DEBUG and
 IRIS_INTEROP_STOP_GATE_GAP_HOURS, and Claude Code cannot disable one plugin's hooks selectively.
 
-TWO SOURCES, env first, because they fail in opposite situations:
+FOUR MODES SINCE 2.0, because iris-dev knows three and names the provider separately:
+
+    files    (iris-dev: client)               the files are the truth, versioned with git
+    ccr      (iris-dev: server, provider CCR) IRIS is the truth, under InterSystems CCR
+    server   (iris-dev: server, any other)    IRIS is the truth, its source-control hooks run
+    none     (iris-dev: none)                 IRIS is the truth, with no source control there
+
+`iris_truth()` is the question most gates ask; `is_ccr()` is only for what is CCR's own (the
+check-out loop, the uncommitted queue). In the last three a local file is a COPY.
+
+iris-dev's `.claude/iris-dev.json` COMES FIRST, before both 1.x sources below, and it must: its
+bootstrap also writes the 1.x values, where `server` and `none` can only be said as `files`, and an
+environment variable outranking the file would then give the wrong side the truth. With several IRIS
+instances each has its own mode, so every question here takes the instance (`server`).
+
+THEN TWO 1.x SOURCES, env first, because they fail in opposite situations:
 
     IRIS_INTEROP_SCM=ccr        in the project's .claude/settings.json `env`. Reaches hooks because
                                 hook processes inherit the session environment -- but project `env`
@@ -36,13 +51,25 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import iis_runtime
+except Exception:
+    iis_runtime = None                   # a broken sibling leaves the two 1.x sources
+
 FILES = "files"
 CCR = "ccr"
+SERVER = "server"
+NONE = "none"
+
+# What each source may say, and the mode it means. `client` is iris-dev's word for `files`.
+VALUES = {"files": FILES, "client": FILES, "ccr": CCR, "server": SERVER, "none": NONE}
 
 SCM_FILE = os.path.join(".claude", "iis-scm")
 
 # Stable marker for every message this mode adds (#162).
 MARKER = "[IIS-SCM-CCR] "
+MARKER_IRIS = "[IIS-SCM-IRIS] "     # the same, for server and none
 
 
 def _trace(where, **kw):
@@ -56,20 +83,44 @@ def _trace(where, **kw):
         pass
 
 
-def scm_mode(root=None):
-    """`"ccr"` or `"files"`. Never raises, never returns anything else."""
+def _declared(root, server=None):
+    """(raw value, where it was read), from the first source that says anything."""
+    if iis_runtime is not None and root:
+        raw = iis_runtime.setting(root, "sourceControl", server)
+        if isinstance(raw, str) and raw.strip():
+            raw = raw.strip()
+            provider = iis_runtime.setting(root, "provider", server)
+            if raw.lower() == SERVER and str(provider or "").strip().lower() == CCR:
+                raw = CCR
+            return raw, iis_runtime.CONF_FILE.replace(os.sep, "/")
     raw = os.environ.get("IRIS_INTEROP_SCM")
-    src = "env"
-    if not (raw or "").strip():
-        raw, src = _from_file(root), "file"
-    val = (raw or "").strip().lower()
-    if val == CCR:
-        return CCR
-    if val in ("", FILES):
+    if (raw or "").strip():
+        return raw.strip(), "IRIS_INTEROP_SCM"
+    return _from_file(root).strip(), SCM_FILE
+
+
+def scm_mode(root=None, server=None):
+    """One of the four modes. Never raises, never returns anything else.
+
+    `server` names one of iris-dev's instances; without it the project's own value answers.
+    """
+    raw, src = _declared(root, server)
+    if not raw:
         return FILES
-    # A value that is neither: keep today's behaviour and say so where it can be found.
-    _trace("unrecognised_mode", value=val[:40], source=src, using=FILES)
-    return FILES
+    mode = VALUES.get(raw.lower())
+    if mode is None:
+        # A value that is none of them: keep the gates on and say so where it can be found.
+        _trace("unrecognised_mode", value=raw[:40], source=src, using=FILES)
+        return FILES
+    return mode
+
+
+def modes(root=None):
+    """{instance: mode} for a project with several IRIS instances, else {None: mode}."""
+    inst = iis_runtime.instances(root) if (iis_runtime is not None and root) else {}
+    if not inst:
+        return {None: scm_mode(root)}
+    return {name: scm_mode(root, name) for name in inst}
 
 
 def unrecognised(root=None):
@@ -78,20 +129,23 @@ def unrecognised(root=None):
     A SWALLOWED TYPO IS A NEGATIVE FACT, which is the shape this repo keeps removing: the debug
     trace above is invisible unless IRIS_INTEROP_HOOK_DEBUG is set, so an operator who typed
     `IRIS_INTEROP_SCM=CRR` would sit in `files` mode with every CCR gate silently inactive and no
-    way to find out. The bootstrap surfaces this once per session.
+    way to find out. The bootstrap surfaces this once per session. An iris-dev config that does not
+    parse is the same fact, one step earlier.
 
     Matching the MCP side, which returns the same thing as `scm_mode_warning` on `check_config`
     (iris-interop-dev#417) -- their idea, and they were right that the trace alone is not enough.
     """
-    raw = os.environ.get("IRIS_INTEROP_SCM")
-    src = "IRIS_INTEROP_SCM"
-    if not (raw or "").strip():
-        raw, src = _from_file(root), SCM_FILE
-    val = (raw or "").strip()
-    if not val or val.lower() in (FILES, CCR):
-        return ""
-    return "%s=%r is not a source-control mode; using %r. Valid: %r or %r." % (
-        src, val[:40], FILES, FILES, CCR)
+    out = []
+    if iis_runtime is not None and iis_runtime.problem(root):
+        out.append(iis_runtime.problem(root))
+    for name in modes(root):
+        raw, src = _declared(root, name)
+        if raw and raw.lower() not in VALUES:
+            w = "%s=%r is not a source-control mode; using %r. Valid: %s." % (
+                src, raw[:40], FILES, ", ".join(repr(v) for v in VALUES))
+            if w not in out:
+                out.append(w)
+    return " ".join(out)
 
 
 def _from_file(root):
@@ -108,8 +162,35 @@ def _from_file(root):
     return ""
 
 
-def is_ccr(root=None):
-    return scm_mode(root) == CCR
+def is_ccr(root=None, server=None):
+    """True under CCR. Asked without an instance in a project that has several, any of them counts:
+    the callers that do so only decide whether CCR's vocabulary is unambiguous here."""
+    if server:
+        return scm_mode(root, server) == CCR
+    return CCR in modes(root).values()
+
+
+def iris_truth(root=None, server=None):
+    """True when IRIS holds the truth and a local file is only a copy (ccr, server, none)."""
+    return scm_mode(root, server) != FILES
+
+
+def inside(root=None, server=None):
+    """True in iris-dev's `inside` layout: the code folder is what IRIS's hooks export to, and the
+    project settings deny Edit and Write there, so nothing may ask for a file to be written."""
+    return (iis_runtime is not None and bool(root) and iris_truth(root, server)
+            and str(iis_runtime.setting(root, "layout", server) or "").lower() == "inside")
+
+
+def uploads(root=None, server=None):
+    """True when iris-dev's hook sends each saved source file to IRIS (`uploadOnSave`), so an
+    iris_doc put of the same class repeats what the save already did."""
+    return (iis_runtime is not None and bool(root) and not inside(root, server)
+            and iis_runtime.setting(root, "uploadOnSave", server) is True)
+
+
+def marker(root=None, server=None):
+    return MARKER if scm_mode(root, server) == CCR else MARKER_IRIS
 
 
 # --- evidence, because a hook cannot ask IRIS who holds the check-out --------------------
@@ -133,7 +214,7 @@ CHECKOUT_TOOL = "iris_source_control"
 CHECKOUT_ACTIONS = ("checkout", "check_out", "execute")
 
 
-def seen_document(transcript_path, cls):
+def seen_document(transcript_path, cls, server=None):
     """True when THIS session already read or checked out `cls`.
 
     Accepts, in the order they became available:
@@ -149,6 +230,9 @@ def seen_document(transcript_path, cls):
     there and `head` if you believe it is not, and either way the call itself is the evidence.
     That makes the gate VERIFIABLE rather than assertable -- the same reason #169's CR-12 remedy
     names `iris_doc(mode=get)` instead of asking the model to promise something.
+
+    With `server`, the read must have been of THAT instance: the same class can exist in two, and
+    having read one says nothing about the other.
 
     Unreadable transcript -> True. A hook must never deny because it could not look; that would
     block a CCR session for a reason it cannot act on, which is the failure this whole mode exists
@@ -171,7 +255,7 @@ def seen_document(transcript_path, cls):
                 for line in fh:
                     if want not in line.lower():
                         continue          # cheap reject before the JSON parse
-                    if _line_shows_read(line, want):
+                    if _line_shows_read(line, want, server):
                         return True
         if not opened:
             return True
@@ -196,7 +280,7 @@ def _transcript_files(transcript_path):
     return out
 
 
-def _line_shows_read(line, want):
+def _line_shows_read(line, want, server=None):
     try:
         rec = json.loads(line)
     except Exception:
@@ -215,6 +299,8 @@ def _line_shows_read(line, want):
         names = [inp.get("name"), inp.get("document")] + list(inp.get("names") or [])
         named = any(isinstance(n, str) and want == _strip(n) for n in names)
         if not named:
+            continue
+        if server and str(inp.get("server") or "").strip() != server:
             continue
         if "iris_doc" in tool and str(inp.get("mode") or "get").lower() in ("get", "head"):
             return True

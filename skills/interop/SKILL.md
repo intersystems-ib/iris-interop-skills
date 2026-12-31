@@ -404,8 +404,17 @@ native Windows IRIS (never probe for it), and never mix bash `&&`/syntax in the 
 ## Scaffold the build on local disk BEFORE implementing
 
 **FIRST, ESTABLISH WHICH SOURCE-CONTROL MODEL THIS PROJECT USES. Everything in this section assumes
-the default (git) and is WRONG under CCR.** Do it by reading, not by assuming — in this order, first
-answer wins:
+the default (git) and is WRONG when IRIS holds the truth.** Do it by reading, not by assuming.
+
+**If the project has a `.claude/iris-dev.json`, read it: it is the whole answer.** `sourceControl`
+`client` is the default below (`files`). `server` with `provider` `CCR` is `ccr`. Any other `server`, and
+`none`, mean **IRIS is the source of truth**: `iris_doc(mode=get)` before every change, put, then write
+the same text to the local copy (with `layout` `inside`, never write the local files). With
+`uploadOnSave` `true`, saving a file in `sourceDirs` already uploads and compiles it: do not put it
+again. With `instances`, each has its own `sourceDirs` and `sourceControl`, and every IRIS tool call
+needs `server=<instance>`.
+
+Without that file, in this order, first answer wins:
 
 1. `check_config` — but **only if it says the mode was actually SET** (`scm_mode_source: env`).
    If it reports `files` as a *default*, or reports no source at all, it has not answered: the MCP
@@ -460,7 +469,7 @@ For FHIR-specific work, replace steps 4–7 with the `fhir` decision tree (Faça
 
 ## MCP dependency
 
-The skills assume an IRIS MCP server is enabled — either `iris-agentic-dev` (the original) or the streamlined `iris-interop-dev` fork; tool names are identical, so either works. It provides the actions for compiling classes, inspecting productions, listing messages. If MCP tools are not available in the current session, tell the user explicitly and ask them to enable one (or perform the action manually in the IRIS Management Portal).
+The skills need an IRIS MCP server. In Claude Code the `iris-dev` plugin brings it, and `/iris-dev:bootstrap` connects it to the project; a single `iris_dev_status` tool means that has not been done yet. Elsewhere, `iris-interop-dev` or `iris-agentic-dev`, registered by hand, has the same tool names. It provides the actions for compiling classes, inspecting productions, listing messages. If MCP tools are not available in the current session, tell the user explicitly and ask them to enable one (or perform the action manually in the IRIS Management Portal).
 
 ## Out of scope for this router
 

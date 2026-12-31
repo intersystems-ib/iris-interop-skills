@@ -49,8 +49,10 @@ runs, deliberately failing cases included, and `iris_test` has already judged th
    or deleted from the namespace — so the running production is not what the tree claims). Wizard and
    generator output is the usual source of the first kind, since it never passes through `iris_doc`.
 
-   **Under CCR** (`IRIS_INTEROP_SCM=ccr`, or the caller says so) skip this diff: the namespace is the
-   source of truth, and `src/` proves nothing. Instead read the CCR uncommitted queue with the query in
+   **When IRIS holds the truth** (`sourceControl` `server` or `none` in `.claude/iris-dev.json`,
+   `IRIS_INTEROP_SCM=ccr`, or the caller says so) skip this diff: `src/` proves nothing. With
+   `instances` in that file, pass `server=<instance>` on every IRIS tool call and judge each instance
+   by its own mode. **Under CCR**, instead read the CCR uncommitted queue with the query in
    `skills/ccr-workflow/references/probes.md`, and report every class of the build that is missing from
    it: a new class that is not there was never added to source control, and will not reach the CCR.
 4. **Separate verdicts from judgment calls.** Some "violations" are defensible (the criteria table marks

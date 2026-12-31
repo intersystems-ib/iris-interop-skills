@@ -43,6 +43,13 @@ precedence rules to get subtly wrong.
 import fnmatch
 import glob
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import iis_runtime                   # 2.0: iris-dev's .claude/iris-dev.json
+except Exception:
+    iis_runtime = None                   # a broken sibling leaves the 1.x search
 
 # Directories never worth walking. Kept here so the three hooks cannot drift apart on it.
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".idea", ".vscode"}
@@ -74,18 +81,27 @@ def ignore_globs(root):
     return _config_lines(root, IGNORE_FILE)
 
 
-def source_roots(root):
+def source_roots(root, server=None):
     """Directories to search when asking "does this class have a file?".
 
     Precedence, first hit wins:
+      0. with `server` naming one of iris-dev's instances: that instance's `sourceDirs`. A file in
+         another instance's directory is not a source of this one.
       1. `.claude/iis-source-roots`, for a project whose sources are not under `src/`.
-      2. every directory named `src` down to depth 3 — the layout the `interop` skill
+      2. `sourceDirs` in iris-dev's `.claude/iris-dev.json`. Taken as declared, whether or not the
+         directory exists yet: on a new project it is where the first class goes.
+      3. every directory named `src` down to depth 3 — the layout the `interop` skill
          mandates (`src/<Pkg>/<Tipo>/<Name>.cls`) and the one the bootstrap tells the model
          to write. Depth 3 covers a monorepo (`services/orders/src`).
-      3. the project root, unchanged from before this file existed.
+      4. the project root, unchanged from before this file existed.
 
     Returned paths are absolute and de-duplicated, outermost first.
     """
+    if iis_runtime is not None and server and server in iis_runtime.instances(root):
+        own = iis_runtime.source_dirs(root, server)
+        if own:
+            return _dedup(own)
+
     declared = []
     for entry in _config_lines(root, SOURCE_ROOTS_FILE):
         cand = os.path.normpath(os.path.join(root, entry))
@@ -93,6 +109,11 @@ def source_roots(root):
             declared.append(cand)
     if declared:
         return _dedup(declared)
+
+    if iis_runtime is not None:
+        own = iis_runtime.source_dirs(root)
+        if own:
+            return _dedup(own)
 
     found = []
     for depth in range(4):
@@ -117,7 +138,9 @@ def _inside(child, parent):
 
 def _has_source_marker(d):
     return (os.path.isdir(os.path.join(d, "src"))
-            or os.path.isfile(os.path.join(d, SOURCE_ROOTS_FILE)))
+            or os.path.isfile(os.path.join(d, SOURCE_ROOTS_FILE))
+            or (iis_runtime is not None
+                and os.path.isfile(os.path.join(d, iis_runtime.CONF_FILE))))
 
 
 def resolve_root(data=None):
@@ -172,18 +195,18 @@ def _dedup(paths):
     return out
 
 
-def scoped(root):
+def scoped(root, server=None):
     """True when source_roots() actually narrowed anything.
 
     False means the walk covers the whole project, i.e. the pre-#401 behaviour, so a caller
     must not claim a file is "outside the source root" — there is no source root to be
     outside of.
     """
-    roots = source_roots(root)
+    roots = source_roots(root, server)
     return not (len(roots) == 1 and roots[0] == os.path.normpath(root))
 
 
-def walk_files(root, exts=(".cls",), whole_project=False):
+def walk_files(root, exts=(".cls",), whole_project=False, server=None):
     """Yield every file under the scoped source roots whose name ends in one of `exts`.
 
     `whole_project=True` ignores the source roots and walks everything, which is how a
@@ -195,7 +218,7 @@ def walk_files(root, exts=(".cls",), whole_project=False):
     """
     root = os.path.normpath(root)
     globs = ignore_globs(root)
-    bases = [root] if whole_project else source_roots(root)
+    bases = [root] if whole_project else source_roots(root, server)
     exts = tuple(e.lower() for e in exts)
 
     for base in bases:
@@ -227,7 +250,7 @@ def _ignored(root, path, globs):
     return False
 
 
-def conventional_path(root, cls):
+def conventional_path(root, cls, server=None):
     """Where a missing class SHOULD be written: <first source root>/<Pkg>/<Tipo>/<Name>.cls.
 
     This is the other half of #401. The old remedy text was built from wherever a file
@@ -236,7 +259,7 @@ def conventional_path(root, cls):
     tree the rule is about, whether or not a stray copy exists.
     """
     root = os.path.normpath(root)
-    roots = source_roots(root)
+    roots = source_roots(root, server)
     base = roots[0] if roots else root
     rel = os.path.relpath(base, root).replace(os.sep, "/")
     # No source root found means greenfield, NOT "put it at the project root". The rule the

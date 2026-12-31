@@ -100,6 +100,10 @@ try:
     import iis_scm
 except Exception:
     iis_scm = None            # same rule: degrade to the default (git) behaviour
+try:
+    import iis_runtime
+except Exception:
+    iis_runtime = None
 
 # Every exit path in this hook is silent by design — an allowing hook writes no
 # attachment and produces no transcript event. That makes a hook that never fires
@@ -139,7 +143,7 @@ CLASS_DECL = re.compile(r"^[ \t]*Class[ \t]+([A-Za-z0-9_.%]+)", re.M)
 XML_DECL = re.compile(r"<Class\s+name=[\"\']([A-Za-z0-9_.%]+)[\"\']", re.I)
 
 
-def _candidate_files(root):
+def _candidate_files(root, server=None):
     """Files that could define a class, under the project's SOURCE ROOTS (#401).
 
     Scope only. How presence is DECIDED is untouched -- see the docstring below for why this
@@ -160,11 +164,11 @@ def _candidate_files(root):
                 if fn.lower().endswith(exts):
                     yield os.path.join(dirpath, fn)
         return
-    for path in iis_scope.walk_files(root, exts=exts):
+    for path in iis_scope.walk_files(root, exts=exts, server=server):
         yield path
 
 
-def classes_on_disk(root):
+def classes_on_disk(root, server=None):
     """Every class name actually DEFINED by a file under the project, mapped to its path.
 
     The path half exists for CR-15 below, which has to READ the class it judges. Membership
@@ -184,7 +188,7 @@ def classes_on_disk(root):
     under one reads as missing (#95 cost a cycle to that).
     """
     found = {}
-    for path in _candidate_files(root):
+    for path in _candidate_files(root, server):
         fn = os.path.basename(path)
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
@@ -202,6 +206,10 @@ def classes_on_disk(root):
 
 # .cls paths this session wrote with Write/Edit, filled by scan_transcript (#446).
 WRITTEN_PATHS = set()
+
+
+# {class: instances it was put on}, filled by scan_transcript; {None} when no `server` was named.
+PUT_SERVERS = {}
 
 
 def _written_defines(cls):
@@ -227,8 +235,21 @@ def _written_defines(cls):
 
 def find_orphans(root, classes):
     """Classes this session put into IRIS that no file under the project defines."""
-    on_disk = classes_on_disk(root)
-    return [c for c in sorted(classes) if c not in on_disk and not _written_defines(c)]
+    # 2.0: asked per instance. Where IRIS holds the truth, a class with no local file is not an
+    # orphan -- and in the `inside` layout the project denies writing one. With several instances
+    # a file in ANOTHER instance's directory does not save this one's class.
+    several = bool(iis_runtime is not None and iis_runtime.instances(root))
+    disk, out = {}, []
+    for c in sorted(classes):
+        for server in (PUT_SERVERS.get(c) or {None}) if several else (None,):
+            if iis_scm is not None and iis_scm.iris_truth(root, server):
+                continue
+            if server not in disk:
+                disk[server] = classes_on_disk(root, server)
+            if c not in disk[server] and not _written_defines(c):
+                out.append(c)
+                break
+    return out
 
 
 def cr15_offenders(root, put, srcs):
@@ -632,7 +653,38 @@ def get_says_absent(block):
     return isinstance(payload, dict) and payload.get("error_code") == "NOT_FOUND"
 
 
-def scan_transcript(path, cutoff=0.0):
+def uploaded_class(root, path):
+    """(class, source) when saving `path` sent it to IRIS through iris-dev's hook, else None.
+
+    With `uploadOnSave` a class reaches the namespace with no iris_doc put at all, so a gate that
+    counts puts would see an authored production as an idle session and never ask for the review.
+    The file is read as it is NOW: the last save is what IRIS holds.
+    """
+    if iis_scm is None or iis_runtime is None or not root:
+        return None
+    path = path if os.path.isabs(path) else os.path.join(root, path)
+    if iis_runtime.instances(root):
+        server = iis_runtime.instance_of(root, path)
+        if server is None:
+            return None
+    else:
+        server = None
+        if not iis_runtime.in_source_dirs(root, path):
+            return None
+    if not iis_scm.uploads(root, server):
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            src = fh.read()
+    except OSError:
+        return None
+    m = CLASS_DECL.search(src)
+    if not m or GENERATED.search(m.group(1)):
+        return None
+    return m.group(1), src, server
+
+
+def scan_transcript(path, cutoff=0.0, root=None):
     """Return (classes put into IRIS, whether a pass ran, {class: source last put}).
 
     The third value is what CR-15 falls back to when a class has no file on disk -- it is the
@@ -702,6 +754,7 @@ def scan_transcript(path, cutoff=0.0):
                         fp = inp.get("file_path")
                         if isinstance(fp, str) and fp.lower().endswith(".cls"):
                             WRITTEN_PATHS.add(fp)
+                            events.append(("save", block.get("id"), fp, None))
                         continue
 
                     if "iris_doc" not in tool:
@@ -715,7 +768,10 @@ def scan_transcript(path, cutoff=0.0):
                             continue
                         if GENERATED.search(name):
                             continue
-                        events.append(("put", block.get("id"), strip_cls(name), content_str))
+                        srv = inp.get("server")
+                        srv = srv.strip() if isinstance(srv, str) and srv.strip() else None
+                        events.append(("put", block.get("id"), strip_cls(name),
+                                       (content_str, srv)))
 
                     elif mode == "get":
                         # A get answering NOT_FOUND is positive proof the class is not in the
@@ -747,9 +803,17 @@ def scan_transcript(path, cutoff=0.0):
             if get_says_absent(results.get(tid)):
                 put.discard(cname)
                 srcs.pop(cname, None)
+        elif kind == "save":
+            r = results.get(tid)
+            up = None if (r or {}).get("is_error") else uploaded_class(root, cname)
+            if up:
+                put.add(up[0])
+                srcs[up[0]] = up[1]
+                PUT_SERVERS.setdefault(up[0], set()).add(up[2])
         elif put_reached_iris(results.get(tid)):
             put.add(cname)
-            srcs[cname] = body        # last put wins: a re-put is the fix for an earlier one
+            srcs[cname], srv = body   # last put wins: a re-put is the fix for an earlier one
+            PUT_SERVERS.setdefault(cname, set()).add(srv)   # only a put that got there counts
         else:
             skipped += 1
 
@@ -821,7 +885,8 @@ def main():
         return
 
     cutoff = session_cutoff(transcript)
-    put, reviewed, srcs = scan_transcript(transcript, cutoff)
+    root = project_root(data)
+    put, reviewed, srcs = scan_transcript(transcript, cutoff, root)
     if not put:
         _trace("no_puts", transcript=transcript,
                exists=os.path.exists(transcript),
@@ -833,8 +898,10 @@ def main():
     # work (#122) meant writing one more class changed the key and the gate re-blocked for the
     # same problem, so the more faithfully a student followed a one-component-per-step workbook,
     # the more often the hook stopped them.
-    root = project_root(data)
-    ccr = iis_scm is not None and iis_scm.is_ccr(root)
+    # The CCR list below names only what was put on an instance under CCR.
+    ccr_put = set() if iis_scm is None else {
+        c for c in put if any(iis_scm.scm_mode(root, s) == iis_scm.CCR
+                              for s in (PUT_SERVERS.get(c) or {None}))}
 
     # #410: CR-12 does not apply under CCR. It asks the namespace and `src/` to agree byte for
     # byte, and there the namespace IS the truth -- "make them agree" is an instruction to put a
@@ -846,7 +913,8 @@ def main():
     # rides on the review block rather than becoming a NEW interruption: a gate that stops every
     # CCR session at the end just to print a list is the kind that gets muted, and the hook cannot
     # query the queue itself so the list is advisory either way.
-    orphans = [] if ccr else find_orphans(root, put)
+    # Since 2.0 find_orphans itself leaves out what lives where IRIS is the truth, per instance.
+    orphans = find_orphans(root, put)
 
     # --- #169: the remedy has to be RECOVERABLE, not just mandatory ----------
     #
@@ -971,8 +1039,8 @@ def main():
         latch_record(transcript, "REVIEW", REVIEW_SENTINEL)
         block(
             "REVIEW",
-            "The conformance pass has not run. This session authored {} interop class(es) and "
-            "every one is on disk, but nothing has checked them against the seventeen criteria.\n\n"
+            "The conformance pass has not run. This session authored {} interop class(es), and "
+            "nothing has checked them against the seventeen criteria.\n\n"
             "Run it now:\n"
             "  Agent(subagent_type=\"iris-interop-skills:conformance-reviewer\")\n"
             "    — the full pass; re-verifies tests through the real iris_test rather than "
@@ -988,7 +1056,7 @@ def main():
             "If the criteria genuinely do not apply here, say so and stop again — this will not "
             "fire again for the same classes. It fires again only if you write NEW classes into "
             "IRIS without reviewing them.".format(len(put))
-            + _ccr_put_list(ccr, put)
+            + _ccr_put_list(bool(ccr_put), ccr_put)
         )
 
 

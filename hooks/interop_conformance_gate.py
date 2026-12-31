@@ -381,10 +381,14 @@ try:
     import iis_scm
 except Exception:
     iis_scm = None      # a broken sibling leaves every rule blocking, exactly as today
+try:
+    import iis_runtime
+except Exception:
+    iis_runtime = None
 
 
-def advise(rule, reason):
-    """Say it without blocking — the CCR-mode form of the naming rule (#410).
+def advise(rule, reason, marker=None):
+    """Say it without blocking — the form the naming rule takes when IRIS holds the truth (#410).
 
     CCR work is mostly brownfield: an existing customer system with its own conventions. Denying a
     put because a class is called `Pkg.Service.Foo` blocks EDITING it at all, and renaming under
@@ -397,7 +401,7 @@ def advise(rule, reason):
     """
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
-        "additionalContext": iis_scm.MARKER + reason,
+        "additionalContext": (marker or iis_scm.MARKER) + reason,
     }}))
     sys.exit(0)
 
@@ -581,10 +585,15 @@ def main():
         for seg in type_segs:
             if seg in NONSTD:
                 _name_verdict = deny
-                if iis_scm is not None and iis_scm.is_ccr(
-                        iis_scope.resolve_root(data) if iis_scope
-                        else data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")):
-                    _name_verdict = advise
+                # Not only CCR (2.0): in iris-dev's `server` and `none` modes the class usually
+                # exists in IRIS already, and renaming it there breaks every reference to it.
+                _root = (iis_scope.resolve_root(data) if iis_scope
+                         else data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR"))
+                _srv = iis_runtime.server_of(_root, ti) if iis_runtime is not None else None
+                if iis_scm is not None and iis_scm.iris_truth(_root, _srv):
+                    _marker = iis_scm.marker(_root, _srv)
+                    def _name_verdict(rule, reason):
+                        advise(rule, reason, _marker)
                 _name_verdict(
                     "NAME",
                     "Naming convention: '%s' uses the non-standard package segment '.%s.' for a "

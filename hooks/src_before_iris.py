@@ -61,6 +61,14 @@ try:
     import iis_scm
 except Exception:
     iis_scm = None      # a broken sibling leaves the default (git) gate exactly as it is
+try:
+    import iis_runtime
+except Exception:
+    iis_runtime = None  # no iris-dev project file: one IRIS, one mode
+
+
+# Marker of the one message here that is advice, not a refusal (#162).
+MARKER = "[IIS-UPLOAD] "
 
 
 def deny(rule, reason):
@@ -77,7 +85,7 @@ def project_root():
     return os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 
 
-def has_source_tree(root):
+def has_source_tree(root, server=None):
     """True when this project keeps .cls sources on disk.
 
     Delegates to iis_scope so "what counts as a source root" has exactly one definition
@@ -86,7 +94,7 @@ def has_source_tree(root):
     """
     if iis_scope is None:
         return False
-    return iis_scope.scoped(root)
+    return iis_scope.scoped(root, server)
 
 
 def _match(paths, cls):
@@ -104,7 +112,7 @@ def _match(paths, cls):
     return None
 
 
-def on_disk(root, cls):
+def on_disk(root, cls, server=None):
     """(found_in_source_root, path_found_elsewhere).
 
     Before #401 this searched the WHOLE project and any hit counted. A demo project that
@@ -119,10 +127,10 @@ def on_disk(root, cls):
     """
     if iis_scope is None:
         return True, None       # degrade to allowing, never to denying on a hook bug
-    hit = _match(iis_scope.walk_files(root), cls)
+    hit = _match(iis_scope.walk_files(root, server=server), cls)
     if hit:
         return True, None
-    if not iis_scope.scoped(root):
+    if not iis_scope.scoped(root, server):
         return False, None      # nothing was narrowed, so "elsewhere" has no meaning
     return False, _match(iis_scope.walk_files(root, whole_project=True), cls)
 
@@ -137,7 +145,7 @@ def ccr_reason(cls):
     """
     return (
         "`" + cls + "` has not been read in this session, and this project is in CCR mode "
-        "(IRIS_INTEROP_SCM=ccr). Under CCR the IRIS namespace is the source of truth, so a put "
+        "(.claude/iris-dev.json or IRIS_INTEROP_SCM). Under CCR the IRIS namespace is the source of truth, so a put "
         "that has not read the current version can silently replace work that is only on the "
         "server -- there is no local copy to notice it afterwards.\n\n"
         "Read it first. Either call clears this gate, and which one you use is the answer to "
@@ -152,6 +160,51 @@ def ccr_reason(cls):
         "NEVER Bundle, Upload, move a CCR through its workflow or peer-review your own change; "
         "those are the human's."
     )
+
+
+def iris_reason(cls, server, mode):
+    """The same refusal for iris-dev's `server` and `none` modes: IRIS holds the truth there too,
+    and the MCP server refuses the put for the same reason, only later."""
+    at = (", server=\"" + server + "\"") if server else ""
+    return (
+        "`" + cls + "` has not been read in this session" +
+        ((" on `" + server + "`") if server else "") + ", and IRIS holds the source of truth here "
+        "(source control `" + mode + "` in .claude/iris-dev.json). A put that has not read the "
+        "current version can replace someone else's work.\n\n"
+        "Read it first. Either call clears this gate:\n"
+        "  - it exists      iris_doc(mode=get,  name=\"" + cls + ".cls\", namespace=\"<NS>\"" + at + ")\n"
+        "  - it is new      iris_doc(mode=head, name=\"" + cls + ".cls\", namespace=\"<NS>\"" + at + ")\n\n"
+        "Then make the change on the text you read and put it. A local file is only a copy: never "
+        "put it over a version you have not read."
+    )
+
+
+def server_reason(cls, names, owner):
+    """This project has several IRIS instances and the put names none, or one that is not there."""
+    listed = ", ".join("`" + n + "`" for n in names)
+    return (
+        "This project has several IRIS instances (" + listed + "), and this put of `" + cls +
+        "` does not name one of them. Pass `server` on every IRIS tool call, with the instance "
+        "whose source directories hold the class (`instances` in .claude/iris-dev.json)." +
+        ((" Its file is in `" + owner + "`'s: server=\"" + owner + "\".") if owner else "")
+    )
+
+
+def owner_of(root, cls):
+    """The one instance whose source directories already hold this class, or None."""
+    held = [n for n in iis_runtime.instances(root) if on_disk(root, cls, n)[0]]
+    return held[0] if len(held) == 1 else None
+
+
+def note_upload(cls):
+    """Not a refusal: the put is redundant, not wrong, and it is the way out when the hook failed."""
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "additionalContext":
+            MARKER + "iris-dev uploads and compiles a source file each time it is saved "
+            "(uploadOnSave), so this put of `" + cls + "` repeats what saving its file already did. "
+            "Next time change the file and read the hook's result instead. The put was NOT blocked."}}))
+    sys.exit(0)
 
 
 def main():
@@ -185,13 +238,27 @@ def main():
     # The right question is whether this session has READ the document before overwriting it, and
     # that a hook CAN answer: `transcript_path` is present on PreToolUse -- verified against 24 of
     # 24 real captured payloads, not assumed.
-    if iis_scm is not None and iis_scm.is_ccr(root):
-        if iis_scm.seen_document(data.get("transcript_path"), cls):
-            return
-        deny("CCR", ccr_reason(cls))
+    # Since 2.0 the same holds in iris-dev's `server` and `none` modes, and each of several IRIS
+    # instances has its own mode, so the instance is settled first.
+    server = None
+    if iis_runtime is not None:
+        names = list(iis_runtime.instances(root))
+        server = iis_runtime.server_of(root, ti)
+        if names and server not in names:
+            deny("SERVER", server_reason(cls, names, owner_of(root, cls)))
+        if not names:
+            server = None                    # one IRIS: a stray `server` is the MCP's to refuse
+    if iis_scm is not None and iis_scm.iris_truth(root, server):
+        if not iis_scm.seen_document(data.get("transcript_path"), cls, server):
+            if iis_scm.is_ccr(root, server):
+                deny("CCR", ccr_reason(cls))
+            deny("READ", iris_reason(cls, server, iis_scm.scm_mode(root, server)))
+        if iis_scm.uploads(root, server) and on_disk(root, cls, server)[0]:
+            note_upload(cls)
+        return
     # -----------------------------------------------------------------------------------------
 
-    if not has_source_tree(root) and not INTEROP_NAME.search(cls):
+    if not has_source_tree(root, server) and not INTEROP_NAME.search(cls):
         # Scratch namespace, no source tree, and the class is not named like an interop
         # component -> genuinely none of this hook's business.
         #
@@ -206,11 +273,14 @@ def main():
         # convention, so it is gated from the first put. Anything else keeps the original
         # scratch exemption.
         return
-    found, elsewhere = on_disk(root, cls)
+    found, elsewhere = on_disk(root, cls, server)
+    uploads = iis_scm is not None and iis_scm.uploads(root, server)
     if found:
+        if uploads:
+            note_upload(cls)
         return
 
-    rel = iis_scope.conventional_path(root, cls) if iis_scope \
+    rel = iis_scope.conventional_path(root, cls, server) if iis_scope \
         else "src/" + cls.replace(".", "/") + ".cls"
 
     # Two different situations, and conflating them is what made this gate ignorable. "No
@@ -227,7 +297,14 @@ def main():
         tail = "/".join(cls.split(".")) + ".cls"
         cand = where[:-len(tail)].rstrip("/") if where.endswith(tail) else os.path.dirname(where)
         cand = cand or "."
+        # In another instance's sources the file is where it belongs, and the put is what is wrong.
+        other = iis_runtime.instance_of(root, elsewhere) if server else None
         situation = (
+            "Wrong instance? `" + cls + "` has its file at `" + where + "`, which belongs to the "
+            "IRIS instance `" + str(other) + "`, and this put names `" + str(server) + "`. If the class is `"
+            + str(other) + "`'s, put it there: server=\"" + str(other) + "\". Only if `" + str(server) +
+            "` really needs its own copy:\n\n"
+        ) if other else (
             "Source-of-truth: `" + cls + "` has a file at `" + where + "`, but that is OUTSIDE "
             "this project's source root. A copy there is not the source of truth -- a seed, a "
             "fixture or an export can be restored, regenerated or deleted without anyone "
@@ -247,9 +324,14 @@ def main():
     deny(
         "DISK",
         situation +
-        "Write the class to disk FIRST, then put the same content:\n"
-        "  1. Write  " + rel + "   (Atelier nested layout: one directory per package level)\n"
-        "  2. iris_doc(mode=put, name=\"" + cls + ".cls\", content=<same content>)\n\n"
+        ("Write the class to disk, and nothing else: iris-dev uploads and compiles it when it is "
+         "saved, and reports the result.\n"
+         "  Write  " + rel + "   (Atelier nested layout: one directory per package level)\n\n"
+         if uploads else
+         "Write the class to disk FIRST, then put the same content:\n"
+         "  1. Write  " + rel + "   (Atelier nested layout: one directory per package level)\n"
+         "  2. iris_doc(mode=put, name=\"" + cls + ".cls\", content=<same content>" +
+         ((", server=\"" + server + "\"") if server else "") + ")\n\n") +
         "Measured on a real workshop VM: 28 classes on disk, 29 in IRIS, 22 in common — seven "
         "existed only in the namespace, including a complete HL7 flow. Nothing compared the two, "
         "so nobody noticed. (Generated artefacts — RecordMap `.Record`, SOAP `WSC.*` — are exempt "
