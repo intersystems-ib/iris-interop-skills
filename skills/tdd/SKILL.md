@@ -212,11 +212,10 @@ red — **once per component, after the whole suite is green**, never inside the
    the DTL, remove a `<when>` from the rule, return a constant from the BO method.
 3. **Push it with `iris_doc(mode=put, compile=true)`**: `iris_compile` only recompiles what the
    namespace holds, so an unpushed mutant leaves the suite green. **With `uploadOnSave` `true` in
-   `.claude/iris-dev.json`**, skip the put: an Edit or Write uploads and compiles (a shell edit does
-   not).
+   `.claude/iris-dev.json`**, skip the put: Edit or Write uploads and compiles; a shell edit does not.
 4. `iris_test` the same class. **It must fail** — and read *which* `Test*` method failed. A mutant
    killed by an unrelated test says nothing about the behaviour you meant to check.
-5. Restore the source, push it as in step 3, `iris_test`: green before you continue.
+5. Restore the source, push it (step 3), `iris_test`: green before you continue.
 
 **How many is decided by whether you watched RED, not by taste.** A mutation and an observed RED are
 the same proof at two different times — a test you saw fail before the code existed has already
