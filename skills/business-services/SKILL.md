@@ -60,9 +60,9 @@ Class MyApp.BS.PatientCensusFromCSV Extends Ens.BusinessService
 
 Parameter ADAPTER = "EnsLib.File.InboundAdapter";
 
-Parameter SETTINGS = "TargetConfigNames:Basic,RequiredField:Basic";
+Parameter SETTINGS = "TargetConfigNames:Basic:selector?context={Ens.ContextSearch/ProductionItems?targets=1&productionName=@productionId},RequiredField:Basic";
 
-Property TargetConfigNames As %String(MAXLEN = 1000);
+Property TargetConfigNames As Ens.DataType.ConfigName(MAXLEN = 1000);
 
 Property RequiredField As %String;
 
@@ -153,7 +153,10 @@ Prefer Async unless there is a specific reason to wait. Sync ties up a BS pool s
 
 ## TargetConfigNames
 
-`TargetConfigNames` is a **comma-separated list of component names** (typically the Message Router or directly a BO). Best practice: each BS has its own dedicated Message Router as target — don't share routers across services. Keeps routing logic isolated and traceable.
+Give each BS its **own** Message Router as target; don't share routers across services. In a custom BS:
+
+- **Type it `Ens.DataType.ConfigName`.** A `%String` routes, but Production Configuration draws no connection to the target, and nothing fails.
+- **Name one item.** `SendRequestAsync` does not split a list: `BO.A,BO.B` fails with `ErrBusinessDispatchNameNotRegistered`. Only the prebuilt `EnsLib` services split it. To fan out, use the router.
 
 ## Common pitfalls
 
@@ -163,7 +166,6 @@ Prefer Async unless there is a specific reason to wait. Sync ties up a BS pool s
 - **Sending Sync when Async would do** → blocks pool slots, kills throughput.
 - **Skipping `OnInit` validation** → bugs surface at the first message, not at production start.
 - **An `OnInit()` override on a prebuilt `EnsLib.*` service that never calls `##super()`** → the base class never initialises the parser (`..recordMapFull`, `..%Parser`), so the service starts green, eats and deletes its input, and emits nothing at all — no message, no Event Log entry, no error. **Before overriding `OnInit()` on any prebuilt `EnsLib.*` service, read [references/oninit-validation.md](references/oninit-validation.md)** — it carries the `##super()` contract and the two properties to check. Not applicable to a plain `Ens.BusinessService` + `Parameter ADAPTER` subclass.
-- **Multiple targets in one chain** → if you fan out to multiple operations, route through a Message Router; don't list them in `TargetConfigNames` for orchestration.
 - **Pool size of 1 for high-volume sources** → set Pool Size to expected concurrency. (`PoolSize=1` is the right default until you measure a bottleneck.)
 - **Diagnosing an FTPS `Unexpected SSL EOF` as a TLS problem** → it is often a failed `LIST *.csv` against a server that doesn't glob. Set `MLSD=1` — and then rewrite `FileSpec` as a regex (see the FTPS section below).
 - **Forcing `SourceFilename` / `SourceLine` onto a Record Mapper-generated `.Record`** → Record Mapper doesn't emit those properties; a manual subclass that adds them won't get them populated at runtime either. If you need CSV-line forensics, capture the filename in a **custom BS** (not Record Mapper) or read it from `Ens.MessageHeader` propagated by the adapter (`%Source` / `%FileName`).
@@ -397,8 +399,7 @@ message:
 </Item>
 ```
 
-This corrects earlier guidance in this skill to "always assign Version + MessageType" as a
-colon-separated `2.5:ADT_A01`. **That form does not work at all** — measured on 2026.1 by calling the
+A colon-separated `2.5:ADT_A01` **does not work at all** — measured on 2026.1 by calling the
 service's own resolution step, `EnsLib.HL7.Schema.ResolveSchemaTypeToDocType()`:
 
 | `MessageSchemaCategory` | MSH-9 | Result |
@@ -436,10 +437,6 @@ If the messages are **Ad-hoc** — Z-segments, custom structures, fields the sta
 
 **Before writing an inbound SOAP BS, read [references/soap-inbound.md](references/soap-inbound.md)**
 — the class shape, and HTTP Basic Auth on it.
-
-## HTTP Basic Auth on an inbound SOAP BS
-
-In `references/soap-inbound.md`, with the class shape.
 
 ## REST/CSP entry point, and endpoint permissions
 

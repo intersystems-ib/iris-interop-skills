@@ -16,8 +16,8 @@ For a JSON REST endpoint that feeds a production (e.g. `POST /demo/preauth`), su
 Class App.BS.Preauth Extends EnsLib.REST.Service
 {
 Parameter ADAPTER = "EnsLib.HTTP.InboundAdapter";   // listens on its own Port
-Parameter SETTINGS = "TargetConfigName:Basic";
-Property TargetConfigName As %String [ InitialExpression = "BP.Preauth" ];
+Parameter SETTINGS = "TargetConfigName:Basic:selector?context={Ens.ContextSearch/ProductionItems?targets=1&productionName=@productionId}";
+Property TargetConfigName As Ens.DataType.ConfigName [ InitialExpression = "BP.Preauth" ];
 
 XData UrlMap [ XMLNamespace = "http://www.intersystems.com/urlmap" ]
 { <Routes><Route Url="/demo/preauth" Method="POST" Call="Preauth"/></Routes> }
@@ -69,9 +69,9 @@ Parameter SERVICEOUTPUTCLASS = "Ens.Response";
 /// The destination is a SETTING, never a literal. A hardwired target cannot be re-pointed without
 /// a code change and a recompile, and it is invisible in the Portal — the same class of defect as
 /// declaring the Property and leaving it out of SETTINGS.
-Parameter SETTINGS = "TargetConfigNames:Basic";
+Parameter SETTINGS = "TargetConfigNames:Basic:selector?context={Ens.ContextSearch/ProductionItems?targets=1&productionName=@productionId}";
 
-Property TargetConfigNames As %String(MAXLEN = 1000);
+Property TargetConfigNames As Ens.DataType.ConfigName(MAXLEN = 1000);
 
 /// A PoolSize="0" passive BS has no actor, so OnInit runs at the FIRST REQUEST, not at production
 /// start. The guard is still worth having — it just is not a startup check here.

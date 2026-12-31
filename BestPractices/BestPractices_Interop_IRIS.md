@@ -3568,6 +3568,40 @@ the production to assert that the circuit fires and carries the right text.
 
 ---
 
+### 6.22 A custom host's target setting: type it `Ens.DataType.ConfigName`, and send to one name
+
+Production Configuration draws an item's connections from its class's `OnGetConnections()`. The
+default in `Ens.Host` covers only properties typed `Ens.DataType.ConfigName` (or a subclass), plus
+`Ens.Alert` when `AlertOnError` is set. A custom host with `TargetConfigNames As %String` therefore
+routes correctly and is drawn connected to nothing. No test or log reports it.
+
+```objectscript
+Parameter SETTINGS = "TargetConfigNames:Basic:selector?context={Ens.ContextSearch/ProductionItems?targets=1&productionName=@productionId}";
+Property TargetConfigNames As Ens.DataType.ConfigName(MAXLEN = 1000);
+```
+
+Measured with `EnsPortal.Utils.ItemLineConnections()`, target `BO.A, BO.B`, `AlertOnError=1`:
+
+| Property | Connections |
+|---|---|
+| `%String` | `Ens.Alert` |
+| `Ens.DataType.ConfigName` | `BO.A`, `BO.B`, `Ens.Alert` |
+| `%String` plus a hand-written `OnGetConnections()` | `BO.A`, `BO.B`, `Ens.Alert` |
+
+The type alone is enough, so do not write the override. The prebuilt `EnsLib` services type the
+property `%String` and do carry the override; copying their property without it is how the
+connection gets lost. The same rule holds for a custom BP or BO with a target setting.
+
+**The diagram accepts a list; the send does not.** `SendRequestAsync()` and `SendRequestSync()` take
+one name. With `BO.A,BO.B` the send returns `<Ens>ErrBusinessDispatchNameNotRegistered: Business
+dispatch name 'BO.A,BO.B' is not registered to run`, whichever type the property has. The prebuilt
+services loop over the list themselves. So the selector above leaves out EnsLib's `multiSelect=1`:
+fan-out belongs in the router.
+
+- **Source.** Issue #456, seen on four custom services in one production. Table and dispatch error
+  measured on IRIS for Health 2026.1. **Validity.** Still valid. **Severity.** Medium.
+- **Example.** `examples/ch06_adapters/tdd-bs-target-connections.cls`
+
 ### 6.21 Driving `EnsLib.SQL.OutboundAdapter` headless: give it a `BusinessHost`, then `OnInit()`
 
 To check a DSN, a credential set or a driver before any interop item exists — or to verify a SQL BO's
