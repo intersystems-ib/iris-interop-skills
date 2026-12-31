@@ -1,6 +1,6 @@
 # iris-interop-skills
 
-A standalone plugin of **21 skills** for building InterSystems IRIS For Health
+A standalone plugin of **22 skills** for building InterSystems IRIS For Health
 Interoperability productions with Claude, plus a best-practices + worked-examples
 bank under `BestPractices/`. Start at the `interop` router; load `component-map`
 right after it to pick the right component/adapter for the task at hand.
@@ -69,7 +69,13 @@ denial. Table and provenance: `BestPractices/AB-PREREGISTRATION.md` §"VERDICT".
 ## Skills system
 
 When working on anything IRIS Interoperability, invoke the `interop` router skill.
-It assumes an IRIS MCP server (e.g. **`iris-agentic-dev`** or the streamlined **`iris-interop-dev`** fork) is enabled (hard dependency). Tool names are identical, so the skills work with either.
+The IRIS MCP server comes from the **iris-dev** plugin (`dependencies` in `plugin.json`, since 2.0); ship none
+here. Codex and OpenCode users register `iris-interop-dev` or `iris-agentic-dev` themselves (same tool names).
+
+**The dependency is a bare name, so `marketplace.json` here must list iris-dev too.** Measured on Claude Code
+2.1.341: with `{"marketplace": "intersystems-ib"}` plus `allowCrossMarketplaceDependenciesOn`, both a fresh
+install and an update from 1.x ended in "failed to load" for a user who had only this marketplace. With both
+marketplaces added, iris-dev is installed twice, and Claude Code registers its hooks and its server once.
 
 **Messages are the foundational building block** — design the message class before
 BS/BP/BO (except when the SOAP Wizard or the Record/Complex Record Mapper *generates*
@@ -78,7 +84,7 @@ sibling skill for each task. Always load `iris-interop-skills:tdd` as a companio
 
 ## Layout
 
-- `skills/*/SKILL.md` — the 21 skills. Each is a single `SKILL.md`.
+- `skills/*/SKILL.md` — the 22 skills. Each is a single `SKILL.md`.
   The router (`interop`) refers to its siblings by their **plugin-qualified id**
   `iris-interop-skills:<name>` (e.g. `iris-interop-skills:messages`), not by bare
   name or path — a bare `Skill("messages")` errors with "Unknown skill".
@@ -127,11 +133,16 @@ sibling skill for each task. Always load `iris-interop-skills:tdd` as a companio
   A wrapper finds its directory with `DIR=${0%/*}`, **never `$(dirname "$0")`**: a command
   substitution is a process start, and on Git Bash that was 59 of the 92 ms the wrapper still added
   (median of 30 on the classroom image: 264 → 205 ms, bare Python 172). `test_hooks.py` asserts it.
-  `hooks/iis_scm.py` is **not a hook** either — it answers "which source-control model is this
-  project on", `files` (default) or `ccr`, from `IRIS_INTEROP_SCM` or a `.claude/iis-scm` fallback
-  (#410). Under CCR the IRIS BASE namespace is the source of truth, so the disk-first gates invert:
+  `hooks/iis_scm.py` is **not a hook** either — it answers "which side holds the truth in
+  this project": `files` (default), `ccr`, `server` or `none`, from iris-dev's `.claude/iris-dev.json`
+  (read by `hooks/iis_runtime.py`, also not a hook), then `IRIS_INTEROP_SCM`, then `.claude/iis-scm`
+  (#410). Ask `iris_truth(root, server)` for "is the local file only a copy", and `is_ccr` only for what
+  is CCR's own. **Pass the instance (`server`) to every one of these and to `iis_scope`**: a project can
+  have several IRIS instances, each with its own mode and source directories, and
+  `iis_runtime.server_of()` gives it from the tool call. Under CCR the IRIS BASE namespace is the source of truth, so the disk-first gates invert:
   `src_before_iris` asks whether the session has READ the document instead of whether a file
-  exists, CR-12 is skipped, the drift guard is silent, and the naming rule becomes advisory. **An
+  exists, CR-12 is skipped, the drift guard is silent, and the naming rule becomes advisory. `server` and `none` work the same, except
+  that the drift guard says the copy is behind. **An
   unrecognised value means `files`** — this decides whether BLOCKING gates run, so a typo must
   leave enforcement exactly as it is rather than silently switch it off. There is no
   auto-detection: a hook cannot reach IRIS to ask. Every CCR check reads the session transcript,

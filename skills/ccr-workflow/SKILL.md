@@ -15,10 +15,10 @@ A "commit" sends those items into **one CCR**:
 People, not the agent, move a CCR through its workflow. This skill changes *where the truth is* and *who
 submits*; how to build the components themselves is still in the other `iris-interop-skills` skills.
 
-**It applies only in CCR mode.** Establish the mode as the `interop` router says (`check_config` if it reports
-the mode as set, then `IRIS_INTEROP_SCM`, then `.claude/iis-scm`). If the namespace's source-control class is
-`%Studio.SourceControl.ISC` but the mode is `files`, **stop** and ask the human to set
-`IRIS_INTEROP_SCM=ccr` (README, "Source control: git vs CCR"). In `files` mode the gates push you to write
+**It applies only in CCR mode.** Establish the mode as the `interop` router says (`.claude/iris-dev.json` with
+`sourceControl` `server` and `provider` `CCR`; without that file, `check_config` if it reports the mode as set, then `IRIS_INTEROP_SCM`, then `.claude/iis-scm`). If the namespace's source-control class is
+`%Studio.SourceControl.ISC` but the mode is `files`, **stop** and ask the human to run
+`/iris-dev:bootstrap` again, or set `IRIS_INTEROP_SCM=ccr` (README, "CCR in detail"). In `files` mode the gates push you to write
 `src/` first, and a local copy put over a checked-out item loses the server's version.
 
 ## Never (non-negotiable)
@@ -149,7 +149,7 @@ the same loop and the same Never list: it never submits, and it hands back the i
 
 ## This plugin's gates under CCR
 
-With `IRIS_INTEROP_SCM=ccr` the disk-first gates invert. A hook cannot reach IRIS, so each one reads the session
+In CCR mode the disk-first gates invert. A hook cannot reach IRIS, so each one reads the session
 transcript, subagents included:
 - **`src_before_iris`** denies a put of a document this session has not read. An `iris_doc get` (existing),
   an `iris_doc head` (new) or an `iris_source_control` check-out of it clears it. A check-out made outside the

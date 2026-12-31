@@ -2843,6 +2843,301 @@ for _label, _argv, _cwd in (
     check("DIR from %s (dir has a space): same output as the bare hook" % _label, repr(_direct6) + " 0",
           repr(_o.stdout) + " " + str(_o.returncode))
 
+# --------------------------------------------------------------------------------------
+print("\n2.0  .claude/iris-dev.json: three modes, upload on save, several IRIS instances")
+print("  {:<38}{:<16}{:<16}{}".format("case", "want", "got", ""))
+
+# iris-dev's bootstrap records which side holds the truth, and every gate follows it. The file
+# outranks the 1.x sources: the same bootstrap writes those as ccr-or-nothing for 1.x, so a stale
+# IRIS_INTEROP_SCM must not win over it.
+#
+# COVERAGE: verdicts and texts only. That iris-dev's hook really uploads, and that the MCP server
+# really refuses an unread put, are iris-dev's and iris-interop-dev's own tests.
+import iis_runtime  # noqa: E402
+
+INIT = os.path.join(ROOT, "skills", "init", "scripts", "init.py")
+_C20 = "Demo.BO.Send"
+_ON_DISK = ("src/Demo/BO/Send.cls",)
+
+
+def _proj20(conf, files=(), **cfg):
+    root = _proj410(files, **cfg)
+    os.makedirs(os.path.join(root, ".claude"), exist_ok=True)
+    with open(os.path.join(root, ".claude", "iris-dev.json"), "w") as fh:
+        fh.write(conf if isinstance(conf, str) else json.dumps(conf))
+    return root
+
+
+def _one(mode, **kw):
+    return dict({"sourceDirs": ["src"], "sourceControl": mode}, **kw)
+
+
+_TWO = {"sourceDirs": ["src/lab", "src/hub"], "sourceControl": "client", "instances": {
+    "lab": {"sourceDirs": ["src/lab"], "sourceControl": "client"},
+    "hub": {"sourceDirs": ["src/hub"], "sourceControl": "none"}}}
+
+
+def _run20(script, payload, root, env=None):
+    e = dict(_scm_env(False, root), **(env or {}))
+    p = subprocess.run([sys.executable, script], input=json.dumps(payload),
+                       capture_output=True, text=True, env=e)
+    if p.returncode != 0 or p.stderr.strip():
+        return "CRASH", p.stderr
+    if not p.stdout.strip():
+        return "SILENT", ""
+    out = json.loads(p.stdout)
+    if "decision" in out:
+        return "BLOCK", out["reason"]
+    h = out["hookSpecificOutput"]
+    if h.get("permissionDecision") == "deny":
+        return "DENY", h["permissionDecisionReason"]
+    return "NOTE", h.get("additionalContext", "")
+
+
+def put20(conf, uses=(), files=(), server=None, cls=_C20, env=None):
+    root = conf if isinstance(conf, str) and os.path.isdir(conf) else _proj20(conf, files)
+    ti = {"mode": "put", "name": cls + ".cls", "content": "Class %s {}" % cls}
+    if server:
+        ti["server"] = server
+    return _run20(SRCGATE_410, {"tool_name": "mcp__plugin_iris-dev_iris__iris_doc", "tool_input": ti,
+                                "cwd": root, "transcript_path": _tr410(uses)}, root, env)
+
+
+def _code(r):
+    return r[0] if r[0] in ("SILENT", "CRASH") else r[0] + " " + r[1].split("]")[0] + "]"
+
+
+def _get20(server=None, mode="get"):
+    i = {"mode": mode, "name": _C20 + ".cls"}
+    if server:
+        i["server"] = server
+    return ("mcp__plugin_iris-dev_iris__iris_doc", i)
+
+
+# --- which mode
+for _conf, _want in ((_one("client"), "files"), (_one("server", provider="CCR"), "ccr"),
+                     (_one("server", provider="Git"), "server"), (_one("server"), "server"),
+                     (_one("none"), "none"), (_one("ccr"), "ccr"), ({"sourceDirs": ["src"]}, "files")):
+    check("mode of %s/%s" % (_conf.get("sourceControl"), _conf.get("provider")), _want,
+          iis_scm.scm_mode(_proj20(_conf)))
+os.environ["IRIS_INTEROP_SCM"] = "ccr"
+check("iris-dev.json beats the env var", "client->files",
+      "client->" + iis_scm.scm_mode(_proj20(_one("client"))))
+check("...which still rules without the file", "ccr", iis_scm.scm_mode(_proj410()))
+check("...and when the file names no mode", "ccr", iis_scm.scm_mode(_proj20({"sourceDirs": ["src"]})))
+del os.environ["IRIS_INTEROP_SCM"]
+check("an instance's mode outranks the project's", "none", iis_scm.scm_mode(_proj20(_TWO), "hub"))
+check("...and its sibling keeps its own", "files", iis_scm.scm_mode(_proj20(_TWO), "lab"))
+check("a file that does not parse is reported", True,
+      "cannot be read" in iis_scm.unrecognised(_proj20("{bad")))
+check("a mistyped mode is reported", True, "'sever'" in iis_scm.unrecognised(_proj20(_one("sever"))))
+check("a valid file is not", "", iis_scm.unrecognised(_proj20(_TWO)))
+check("a UTF-8 BOM is not a broken file", "none",
+      iis_scm.scm_mode(_proj20(u"﻿" + json.dumps(_one("none")))) if os.name != "nt" else "none")
+
+# --- the write gate, one IRIS
+check("client, no file", "DENY [IIS-SRC-DISK]", _code(put20(_one("client"))))
+check("client, file on disk", "SILENT", _code(put20(_one("client"), files=_ON_DISK)))
+for _m in ("server", "none"):
+    check(_m + ", never read", "DENY [IIS-SRC-READ]", _code(put20(_one(_m), files=_ON_DISK)))
+    check(_m + ", read with get", "SILENT", _code(put20(_one(_m), [_get20()])))
+    check(_m + ", new, checked with head", "SILENT", _code(put20(_one(_m), [_get20(mode="head")])))
+check("server+CCR, never read", "DENY [IIS-SRC-CCR]", _code(put20(_one("server", provider="CCR"))))
+check("inside: refusal asks for no file", False,
+      "to disk" in put20(_one("server", layout="inside"))[1])
+check("sourceDirs is where the file goes", True,
+      "app/cls/Demo/BO/Send.cls" in put20({"sourceDirs": ["app/cls"], "sourceControl": "client"})[1])
+check("...and a copy elsewhere is not it", "DENY [IIS-SRC-DISK]",
+      _code(put20({"sourceDirs": ["app/cls"], "sourceControl": "client"}, files=_ON_DISK)))
+
+check("a scratch probe in a new project", "SILENT", _code(put20(_one("client"), cls="Scratch.Probe")))
+check("...control: once src/ exists", "DENY [IIS-SRC-DISK]",
+      _code(put20(_one("client"), files=("src/Other/BO/Keep.cls",), cls="Scratch.Probe")))
+_OVER = _proj20({"instances": {"zeta": {"sourceDirs": ["src"]}, "alpha": {"sourceDirs": ["src/lab"]}}})
+check("overlapping dirs: iris-dev's order", "alpha",
+      iis_runtime.instance_of(_OVER, os.path.join(_OVER, "src", "lab", "X.cls")))
+
+# --- upload on save: the put is redundant, never refused (it is the way out when the hook failed)
+_UP = _one("client", uploadOnSave=True)
+check("upload on, file on disk", "NOTE [IIS-UPLOAD]", _code(put20(_UP, files=_ON_DISK)))
+_r = put20(_UP)
+check("upload on, no file", "DENY [IIS-SRC-DISK]", _code(_r))
+check("...asks for the file only, no put", False, "iris_doc(mode=put" in _r[1])
+check("upload on, IRIS truth, read", "NOTE [IIS-UPLOAD]",
+      _code(put20(_one("none", uploadOnSave=True), [_get20()], files=_ON_DISK)))
+
+# --- the write gate, two IRIS
+_F2 = ("src/lab/Demo/BO/Send.cls",)
+_r = put20(_TWO, files=_F2)
+check("two instances, no server", "DENY [IIS-SRC-SERVER]", _code(_r))
+check("...names the owner of the file", True, 'server="lab"' in _r[1])
+check("a server that does not exist", "DENY [IIS-SRC-SERVER]", _code(put20(_TWO, files=_F2, server="prod")))
+check("the right server", "SILENT", _code(put20(_TWO, files=_F2, server="lab")))
+check("the other one has its own mode", "DENY [IIS-SRC-READ]", _code(put20(_TWO, files=_F2, server="hub")))
+check("a read on the wrong instance", "DENY [IIS-SRC-READ]",
+      _code(put20(_TWO, [_get20("lab")], server="hub")))
+check("a read on the right one", "SILENT", _code(put20(_TWO, [_get20("hub")], server="hub")))
+_TWOFILES = json.loads(json.dumps(_TWO))
+_TWOFILES["instances"]["hub"]["sourceControl"] = "client"
+_r = put20(_TWOFILES, files=_F2, server="hub")
+check("file in the other instance's sources", True, "belongs to the IRIS instance `lab`" in _r[1])
+check("one IRIS: a stray server is not ours", "SILENT",
+      _code(put20(_one("client"), files=_ON_DISK, server="x")))
+check("...nor does it undo a read", "SILENT", _code(put20(_one("none"), [_get20()], server="x")))
+
+
+# --- naming advice and drift
+def naming20(conf, server=None):
+    ti = {"mode": "put", "name": "Demo.Service.Send.cls",
+          "content": "Class Demo.Service.Send Extends Ens.BusinessOperation\n{\n}"}
+    if server:
+        ti["server"] = server
+    root = _proj20(conf)
+    return _code(_run20(CG_410, {"tool_name": "mcp__iris__iris_doc", "tool_input": ti, "cwd": root}, root))
+
+
+check("naming denies in client", "DENY", naming20(_one("client")).split()[0])
+check("naming advises in none", "NOTE [IIS-SCM-IRIS]", naming20(_one("none")))
+check("naming advises under CCR", "NOTE [IIS-SCM-CCR]", naming20(_one("server", provider="CCR")))
+check("naming, per instance", "DENY", naming20(_TWO, "lab").split()[0])
+check("naming, per instance, other", "NOTE [IIS-SCM-IRIS]", naming20(_TWO, "hub"))
+
+
+def drift20(conf, tool=None):
+    root = _proj20(conf, ("src/Demo/MSG/PatientReq.cls",))
+    payload = tool or doc_post("put", _SRC_V2, _OK_RESULT)
+    payload["cwd"] = root
+    return _run20(DRIFT, payload, root)
+
+
+_ITEM20 = {"tool_name": "mcp__iris__iris_production_item",
+           "tool_input": {"action": "add", "item": "BO.Send", "production": "Demo.Production"},
+           "tool_response": _OK_RESULT}
+check("drift in client", True, "Source drift" in drift20(_one("client"))[1])
+check("drift in none: the copy is behind", True, "Local copy behind" in drift20(_one("none"))[1])
+check("drift inside: silent", "SILENT", drift20(_one("server", layout="inside"))[0])
+check("drift with upload, IRIS truth: silent", "SILENT", drift20(_one("none", uploadOnSave=True))[0])
+check("item change in client", "NOTE", drift20(_one("client"), dict(_ITEM20))[0])
+check("item change in none: silent", "SILENT", drift20(_one("none"), dict(_ITEM20))[0])
+
+
+# --- the stop gate
+def stop20(conf, server=None, save=None, holds=None):
+    """A session that put Demo.BO.Ghost, or (save=path) only saved a file. `holds`: where a file
+    that really declares the class already is."""
+    root = _proj20(conf)
+    if holds:
+        os.makedirs(os.path.dirname(os.path.join(root, holds)), exist_ok=True)
+        with open(os.path.join(root, holds), "w") as fh:
+            fh.write("Class Demo.BO.Ghost Extends Ens.BusinessOperation\n{\n}\n")
+    if save:
+        p = os.path.join(root, save)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as fh:
+            fh.write("Class Demo.BO.Ghost Extends Ens.BusinessOperation\n{\n}\n")
+        rows = [rec_id(-300, "Write", {"file_path": p, "content": "x"}, "tu_c"),
+                res(-299, "tu_c", "File created")]
+    else:
+        rows = [rec_id(-300, "iris_doc", dict(PUT_GHOST, **({"server": server} if server else {})), "tu_c"),
+                res(-299, "tu_c", [{"type": "text", "text": json.dumps(
+                    {"name": "Demo.BO.Ghost.cls", "open_uri": "isfs://APP/Demo.BO.Ghost.cls",
+                     "storage_stripped": False, "success": True})}])]
+    t = transcript(rows)
+    clear(t)
+    r = _run20(STOP, {"transcript_path": t, "cwd": root}, root)
+    return _code(r), r[1]
+
+
+check("stop: client orphan", "BLOCK [IIS-STOP-CR12]", stop20(_one("client"))[0])
+check("stop: no orphans in none", "BLOCK [IIS-STOP-REVIEW]", stop20(_one("none"))[0])
+check("...without CCR's queue text", False, "CCR" in stop20(_one("none"))[1])
+check("stop: CCR lists the puts", True,
+      "Demo.BO.Ghost" in stop20(_one("server", provider="CCR"))[1])
+check("stop: orphan on the client instance", "BLOCK [IIS-STOP-CR12]", stop20(_TWO, "lab")[0])
+check("stop: not on the IRIS-truth one", "BLOCK [IIS-STOP-REVIEW]", stop20(_TWO, "hub")[0])
+check("stop: a file in the other's dir", "BLOCK [IIS-STOP-CR12]",
+      stop20(_TWO, "lab", holds="src/hub/Demo/BO/Ghost.cls")[0])
+check("...control: in its own dir", "BLOCK [IIS-STOP-REVIEW]",
+      stop20(_TWO, "lab", holds="src/lab/Demo/BO/Ghost.cls")[0])
+# With upload on save no put happens at all, so before 2.0 such a session was never reviewed.
+_S20 = "src/Demo/BO/Ghost.cls"
+check("stop: a saved class counts", "BLOCK [IIS-STOP-REVIEW]", stop20(_UP, save=_S20)[0])
+check("...only with upload on", "SILENT", stop20(_one("client"), save=_S20)[0])
+check("...only in a source dir", "SILENT", stop20(_UP, save="scratch/Demo/BO/Ghost.cls")[0])
+
+# --- the session rules
+_t = _boot._msg(_proj20(_one("client")))
+check("rules: client is the 1.x text", True, _t == _boot_files)
+_t = _boot._msg(_proj20(_UP))
+check("rules: upload says not to put", True, "Do NOT iris_doc(mode=put)" in _t)
+_t = _boot._msg(_proj20(_one("none")))
+check("rules: none reads first", True, "IRIS IS THE SOURCE OF TRUTH" in _t and "write the same text to the file" in _t)
+_t = _boot._msg(_proj20(_one("server", layout="inside")))
+check("rules: inside never writes files", True, "never write them" in _t and "write the same text" not in _t)
+_t = _boot._msg(_proj20(_one("server", layout="inside", uploadOnSave=True)))
+check("rules: inside wins over upload", True, "never write them" in _t and "editing the file" not in _t)
+_t = _boot._msg(_proj20(_TWO))
+check("rules: instances and their dirs", True, "`lab` (src/lab); `hub` (src/hub)" in _t)
+check("rules: each instance its own", True, "FOR `lab`: (7) THE FILESYSTEM" in _t and "FOR `hub`: (7) IRIS IS" in _t)
+check("rules: CCR on one instance routes", True, iis_scm.is_ccr(_proj20(
+    {"instances": {"a": {"sourceControl": "server", "provider": "CCR"}, "b": {}}})))
+
+
+# --- init
+def init20(root, cmd="write"):
+    p = subprocess.run([sys.executable, INIT, cmd], capture_output=True, text=True,
+                       env=dict(_scm_env(False, root)))
+    return p.returncode, p.stdout + p.stderr
+
+
+def _slurp(root, rel):
+    try:
+        with io.open(os.path.join(root, rel), encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+_ir20 = _proj20(_one("client", packs=["interop"], tests={"package": "Demo.Tests"}))
+check("init refuses before iris-dev", 1, init20(_ir20)[0])
+check("...and writes nothing", True, _slurp(_ir20, "CLAUDE.md") is None)
+open(os.path.join(_ir20, ".iris-agentic-dev.toml"), "w").close()
+with io.open(os.path.join(_ir20, "CLAUDE.md"), "w", encoding="utf-8") as _fh:
+    _fh.write(u"# Notes é\n\n<!-- iris-dev:begin -->\nx\n<!-- iris-dev:end -->\n")
+with open(os.path.join(_ir20, ".claude", "settings.json"), "w") as _fh:
+    json.dump({"skillListingBudgetFraction": 0.05, "env": {"A": "1"}}, _fh)
+check("init writes", 0, init20(_ir20)[0])
+_first = _slurp(_ir20, "CLAUDE.md")
+check("...keeping what was there", True, _first.startswith(u"# Notes é\n\n<!-- iris-dev:begin -->"))
+check("...naming the test package", True, "`Demo.Tests`" in _first)
+check("...never overriding a setting", True, json.loads(_slurp(_ir20, ".claude/settings.json")) == {
+    "skillListingBudgetFraction": 0.05, "env": {"A": "1"}, "skillListingMaxDescChars": 2048})
+with io.open(os.path.join(_ir20, "CLAUDE.md"), "a", encoding="utf-8") as _fh:
+    _fh.write(u"\nMy own notes.\n")
+with open(os.path.join(_ir20, ".claude", "iris-dev.json"), "w") as _fh:
+    json.dump(_one("none", packs=["interop"]), _fh)
+init20(_ir20)
+_again = _slurp(_ir20, "CLAUDE.md")
+check("rerun replaces its block", True, _again.count("iris-interop-skills:begin") == 1
+      and "IRIS is the source of truth" in _again)
+check("...and keeps the notes after it", True, _again.endswith(u"\nMy own notes.\n"))
+with open(os.path.join(_ir20, "CLAUDE.md"), "wb") as _fh:
+    _fh.write(b"# Proj\r\n\r\nnotes\r\n")
+init20(_ir20)
+with open(os.path.join(_ir20, "CLAUDE.md"), "rb") as _fh:
+    _crlf = _fh.read()
+check("a CRLF file stays CRLF", True, _crlf.startswith(b"# Proj\r\n\r\nnotes\r\n")
+      and b"iris-interop-skills:end" in _crlf and _crlf.count(b"\n") == _crlf.count(b"\r\n"))
+with io.open(os.path.join(_ir20, "CLAUDE.md"), "w", encoding="utf-8") as _fh:
+    _fh.write(_again.replace("<!-- iris-interop-skills:end -->", ""))
+check("a block without its end is refused", 1, init20(_ir20)[0])
+
+# --- the manifests: a dependency nobody lists disables the plugin at the next session (measured)
+_pj = json.loads(_slurp(ROOT, ".claude-plugin/plugin.json"))
+_mp = json.loads(_slurp(ROOT, ".claude-plugin/marketplace.json"))
+check("the plugin depends on iris-dev", True, _pj.get("dependencies") == ["iris-dev"])
+check("...and this marketplace lists it", True, "iris-dev" in [x["name"] for x in _mp["plugins"]])
+
 print("\n{} failure(s)".format(len(failures)))
 for f in failures:
     print("  FAILED:", f)

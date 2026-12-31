@@ -1,6 +1,6 @@
 # iris-interop-skills
 
-A set of **20 Claude Code skills** for building **InterSystems IRIS For Health
+A set of **22 Claude Code skills** for building **InterSystems IRIS For Health
 Interoperability** productions — and a bank of worked examples and best practices
 distilled from real-world integration projects.
 
@@ -14,97 +14,47 @@ and manage the production lifecycle — with a TDD-first workflow throughout.
 
 ## Quick start
 
-Two steps, in order:
+```text
+/plugin marketplace add intersystems-ib/iris-dev
+/plugin install iris-interop-skills@intersystems-ib
+```
 
-1. **Set up an IRIS MCP server** — the skills' runtime dependency (binary + `.mcp.json`): the
-   original `iris-agentic-dev` **or** the streamlined `iris-interop-dev` fork (identical tool names —
-   the skills work with either). See [*Set up the MCP server*](#set-up-the-iris-mcp-server).
-2. **Install this plugin** — `/plugin marketplace add` + `/plugin install`.
-   See [*Install*](#install).
+This installs two plugins: this one, and **iris-dev**, which brings the IRIS MCP server
+(`iris-interop-dev`, a pinned version it downloads itself) and connects a project to an IRIS
+instance. Start a new session in your project and run:
+
+```text
+/iris-dev:bootstrap
+```
+
+Choose the **interop** pack. It asks which IRIS to use (a local Docker one, or an existing
+development instance) and where source control lives, writes the project's configuration, and hands
+over to `/iris-interop-skills:init`. Nothing is committed: review it with `git diff`.
 
 ## Requirements
 
-- **Claude Code**.
-- An **IRIS MCP server** (hard dependency) — `iris-agentic-dev` or the streamlined `iris-interop-dev`
-  fork (identical tool names). The skills assume Claude can
-  talk to a running IRIS for Health instance through it — load/compile classes,
-  import schemas and lookups, run productions and unit tests, search messages.
-- An IRIS For Health (or IRIS + Interoperability) instance to build against.
+- **Claude Code** 2.1.319 or later, so that an update also installs a newly added dependency. On an
+  older version, install `iris-dev` yourself.
+- An IRIS For Health (or IRIS + Interoperability) development instance, or Docker to run one.
+- A Python interpreter on `PATH` for the hooks.
 
-## Set up the IRIS MCP server
+Using Codex, OpenCode or another agent? They load the skills but not the plugin's hooks, nor
+iris-dev: see [*Without iris-dev*](#without-iris-dev).
 
-The skills drive IRIS through an MCP server exposing tools like `iris_compile`, `iris_doc`,
-`iris_execute`, `iris_query`, `iris_test`. **Two interchangeable options — the skills work with
-either, because the tool names are identical:**
+## Upgrading from 1.x
 
-- **`iris-agentic-dev`** (original) —
-  [intersystems-community/iris-agentic-dev](https://github.com/intersystems-community/iris-agentic-dev).
-- **`iris-interop-dev`** (streamlined interop fork) — a 20-tool, interop-focused profile with fixed
-  `iris_execute` (real output capture), `iris_query` (SQL/table hints), and `iris_production`
-  (works over HTTP, no Docker). Download from
-  [intersystems-ib/iris-interop-dev/releases](https://github.com/intersystems-ib/iris-interop-dev/releases/latest)
-  (`iris-interop-dev-windows-x64.exe`, `…-macos-arm64`, `…-linux-x64`).
-
-Register **one** of them in your `.mcp.json` (whichever binary you have). Each is a single
-self-contained binary.
-
-1. **Get the binary** — download the release asset for your platform from
-   [Releases](https://github.com/intersystems-community/iris-agentic-dev/releases)
-   (`iris-agentic-dev-windows-x86_64.exe`, `…-macos-arm64`, `…-linux-x86_64`), or on
-   macOS: `brew tap intersystems-community/iris-agentic-dev && brew install iris-agentic-dev`.
-   Put it somewhere on disk (e.g. `C:\iris-agentic-dev\iris-agentic-dev.exe`) and check it runs:
-   `iris-agentic-dev --version`.
-
-2. **Register it as an MCP server** — add a `.mcp.json` at your project root (or use
-   `claude mcp add`). Point `command` at the binary and set the connection `env` to your IRIS:
-
-   ```json
-   {
-     "mcpServers": {
-       "iris-agentic-dev": {
-         "command": "C:\\iris-agentic-dev\\iris-agentic-dev.exe",
-         "args": ["mcp"],
-         "env": {
-           "IRIS_HOST": "localhost",
-           "IRIS_WEB_PORT": "52773",
-           "IRIS_USERNAME": "_SYSTEM",
-           "IRIS_PASSWORD": "SYS",
-           "IRIS_NAMESPACE": "USER"
-         }
-       }
-     }
-   }
-   ```
-
-   | Variable | Default | Notes |
-   |---|---|---|
-   | `IRIS_HOST` | `localhost` | Web gateway host |
-   | `IRIS_WEB_PORT` | `52773` | Web gateway port (e.g. `80` for an IRIS community install behind the private web server) |
-   | `IRIS_SCHEME` | `http` | `http` / `https` |
-   | `IRIS_WEB_PREFIX` | _(empty)_ | URL path prefix for non-root installs (e.g. `irishealth`) |
-   | `IRIS_USERNAME` / `IRIS_PASSWORD` | `_SYSTEM` / `SYS` | IRIS credentials |
-   | `IRIS_NAMESPACE` | `USER` | Default namespace |
-
-   > **Using the streamlined fork?** Replace the server key `iris-agentic-dev` with `iris-interop-dev`
-   > (both in the `mcpServers` block above and in `enabledMcpjsonServers` below) and point `command` at
-   > the `iris-interop-dev` binary. Nothing else changes — the tool names are identical, so the skills
-   > and hooks work the same with either server.
-
-3. **Enable + verify** — make sure the server is enabled for the project
-   (`"enabledMcpjsonServers": ["iris-agentic-dev"]` in `.claude/settings.json`), restart Claude
-   Code, and run the `check_config` tool to confirm it connects and the tools (`iris_doc`,
-   `iris_compile`, `iris_execute`, `iris_query`, `iris_test`, …) are available.
+- **The MCP server now comes with iris-dev.** After the update, run `/iris-dev:bootstrap` once per
+  project. It finds an `iris-interop-dev` or `iris-agentic-dev` server you registered yourself,
+  offers its connection, and tells you how to keep only one: with two, Claude sees every tool twice.
+  Until you run it, your own server keeps working and iris-dev's only answers that it is waiting.
+- **The marketplace `intersystems-ib/iris-interop-skills` keeps working**, and installs iris-dev too.
+  Use one marketplace or the other, not both.
+- **`IRIS_INTEROP_SCM` and `.claude/iis-scm` keep working**, with the values `files` and `ccr`. When
+  the project has a `.claude/iris-dev.json`, that file decides instead.
 
 ## Install
 
-1. **Add the marketplace + install the plugin:**
-
-   ```text
-   /plugin marketplace add intersystems-ib/iris-interop-skills
-   /plugin install iris-interop-skills@iris-interop-skills
-   ```
-
-   This installs everything that ships with the plugin: the **21 skills**, the eleven **hooks**
+1. **Install the plugin** as in *Quick start*. It ships the **22 skills**, the eleven **hooks**
    (a SessionStart conventions bootstrap, a UserPromptSubmit topic router, two PreToolUse gates that
    can block non-conformant calls, six PostToolUse guards, and a blocking Stop gate — auto-enabled;
    see *Hooks* below), and
@@ -116,7 +66,8 @@ self-contained binary.
    `/reload-plugins` (or restart `claude`), then check `/plugin` shows it enabled. Until then the model
    can still read a cached `SKILL.md`, but **no hook runs** — no gate, no bootstrap (#451).
 
-2. **Required — raise the skill-listing budget.** Claude Code reserves ~1% of context for each skill's
+2. **Required — raise the skill-listing budget.** `/iris-interop-skills:init` does this for the project;
+   to do it by hand: Claude Code reserves ~1% of context for each skill's
    name + description; with a full skill set the two longest descriptions (the `interop` router and `tdd`)
    can be evicted and **stop auto-triggering**. Add these two keys to your **own** settings —
    `~/.claude/settings.json` (user) or `.claude/settings.json` (project):
@@ -145,8 +96,12 @@ build — and **some models (e.g. Haiku) can't switch into auto‑accept / "auto
 not enabled for this model"), so toggling it is not an option. The reliable fix is an explicit
 **allowlist** that pre‑approves the MCP tools regardless of mode.
 
-Add a `permissions.allow` block to a `settings.json` (see scope note below). Use the server name you
-registered — `iris-interop-dev` (fork) or `iris-agentic-dev` (original):
+`/iris-dev:bootstrap` writes the allowlist for its own server (tools named
+`mcp__plugin_iris-dev_iris__*`) into the project's `.claude/settings.json`. The rest of this section is
+for a server you registered yourself.
+
+Add a `permissions.allow` block to a `settings.json` (see scope note below), with the server name you
+registered — `iris-interop-dev` or `iris-agentic-dev`:
 
 ```json
 {
@@ -208,6 +163,7 @@ call (e.g. `check_config`) runs without a prompt.
 | `unit-tests` | `%UnitTest` framework reference. |
 | `conformance-review` | Post-build best-practice review (criteria CR-1…CR-17) — run it once a build is TDD-green. |
 | `ccr-workflow` | Working in an IRIS BASE namespace under **CCR** change control: environment check, check-out → get → edit → test, undo untouched check-outs, and the check-in or bundle hand-off that the human submits. Loaded in CCR mode (see *Source control* below). |
+| `init` | Set up a project after `/iris-dev:bootstrap`: the interop block of `CLAUDE.md` and the skill-listing settings. Run it again to refresh them. |
 | `report-issue` | Optionally propose a **deduped, user-confirmed** GitHub issue for a confirmed compliance violation or a reproducible MCP/skill defect (never auto-files; batches findings). |
 
 ### Agents (`agents/`)
@@ -310,9 +266,11 @@ Two consequences worth stating rather than discovering:
 order:
 
 1. every directory listed in `.claude/iis-source-roots`, if that file exists;
-2. otherwise every directory named `src` down to three levels deep (so a monorepo's
+2. otherwise the `sourceDirs` that `/iris-dev:bootstrap` recorded in `.claude/iris-dev.json`. In a
+   project with several IRIS instances, only those of the instance the call names;
+3. otherwise every directory named `src` down to three levels deep (so a monorepo's
    `services/orders/src` counts);
-3. otherwise the whole project — unchanged from before, so a project laid out any other way keeps
+4. otherwise the whole project — unchanged from before, so a project laid out any other way keeps
    working.
 
 Two optional files tune it. Both are plain text, one entry per line, `#` comments, and neither
@@ -340,9 +298,32 @@ the mechanism belongs to the host.
 Not installing as a plugin? Add the equivalent `hooks` block to your `settings.json`, pointing at
 the `hooks/*.sh` wrappers.
 
-## Source control: git (default) vs CCR
+## Source control: which side holds the truth
 
-The plugin assumes **file-based** source control. If your project uses **CCR** — InterSystems' own
+`/iris-dev:bootstrap` asks where source control lives and records it in `.claude/iris-dev.json`. The
+hooks read that file first, and each one follows the answer:
+
+| `sourceControl` | Source of truth | A put of a class is refused when | Stop gate's CR-12 | Naming rule |
+|---|---|---|---|---|
+| `client` | the files, in git | the class has no file on disk | applies | blocks |
+| `server`, provider `CCR` | IRIS, under CCR | this session has not read the class | skipped; lists what to reconcile | advises |
+| `server`, another provider | IRIS | this session has not read the class | skipped | advises |
+| `none` | IRIS | this session has not read the class | skipped | advises |
+
+- **Upload on save** (`uploadOnSave`, on when the legacy pack is installed too): saving a file already
+  uploads and compiles it. The session rules then say to skip the `iris_doc` put, and the Stop gate
+  counts saved classes as well as put ones.
+- **`inside` layout**: the local files are what IRIS's own hooks export. No hook asks for one to be
+  written.
+- **Several IRIS instances** (`instances`): each has its own mode and source directories. A put without
+  `server` is refused with the name to use, and a read of a class on one instance does not count for
+  another.
+
+Without that file the 1.x settings below decide, and the default is `files` (the same as `client`).
+
+## CCR in detail
+
+If your project uses **CCR** — InterSystems' own
 change control — the model is reversed and four gates have to invert with it (#410).
 
 | | git (default: `IRIS_INTEROP_SCM` unset or `files`) | CCR (`IRIS_INTEROP_SCM=ccr`) |
@@ -363,7 +344,10 @@ reaches codex and opencode.
 
 ### Turning it on
 
-Either source works; the environment variable wins when both are set.
+With iris-dev: choose source control `server` and the provider `CCR` in `/iris-dev:bootstrap`. That is
+all, and *The MCP connection* below does not apply either.
+
+Without it, either source works; the environment variable wins when both are set.
 
 ```jsonc
 // .claude/settings.json — applies to hooks only once the folder is TRUSTED
@@ -375,10 +359,9 @@ Either source works; the environment variable wins when both are set.
                        session was started without the variable.
 ```
 
-Set the same variable in the MCP server's `env` in `.mcp.json` too. The MCP reads it once
-`intersystems-ib/iris-interop-dev#417` ships, and ignores it before that.
+Set the same variable in the MCP server's `env` in `.mcp.json` too.
 
-**An unrecognised value means `files`.** This decides whether *blocking* gates run, so a typo leaves
+**An unrecognised value means `files`**, and the session start says so. This decides whether *blocking* gates run, so a typo leaves
 enforcement exactly as it is rather than silently switching it off. There is no auto-detection: a
 hook cannot reach IRIS to ask which source-control class a namespace uses.
 
@@ -560,6 +543,43 @@ session first.
 
 Submit a Perforce check-in, Bundle or Upload, move a CCR through its workflow, peer-review its own
 change, `%Disconnect`, `%Reconnect`, or `TakeOwnership`. Those are the human's, always.
+
+## Without iris-dev
+
+For Codex, OpenCode and other agents, or to run the skills from a clone. The skills work with any MCP
+server that has the same tool names:
+[iris-interop-dev](https://github.com/intersystems-ib/iris-interop-dev/releases/latest) or
+[iris-agentic-dev](https://github.com/intersystems-community/iris-agentic-dev/releases). Each is one
+self-contained binary. Register **one** of them:
+
+```json
+{
+  "mcpServers": {
+    "iris-interop-dev": {
+      "command": "C:\\iris-interop-dev\\iris-interop-dev.exe",
+      "args": ["mcp"],
+      "env": {
+        "IRIS_HOST": "localhost",
+        "IRIS_WEB_PORT": "52773",
+        "IRIS_USERNAME": "${IRIS_USERNAME}",
+        "IRIS_PASSWORD": "${IRIS_PASSWORD}",
+        "IRIS_NAMESPACE": "USER"
+      }
+    }
+  }
+}
+```
+
+| Variable | Default | Notes |
+|---|---|---|
+| `IRIS_HOST` | `localhost` | Web gateway host |
+| `IRIS_WEB_PORT` | `52773` | Web gateway port (e.g. `80` for an IRIS behind a web server) |
+| `IRIS_SCHEME` | `http` | `http` / `https` |
+| `IRIS_WEB_PREFIX` | _(empty)_ | URL path prefix for non-root installs (e.g. `irishealth`) |
+| `IRIS_USERNAME` / `IRIS_PASSWORD` | `_SYSTEM` / `SYS` | IRIS credentials |
+| `IRIS_NAMESPACE` | `USER` | Default namespace |
+
+Then restart the agent and run the `check_config` tool to confirm that it connects.
 
 ## Decision log
 
