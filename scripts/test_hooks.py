@@ -1726,6 +1726,21 @@ check("...flag only as a JSON boolean", True,
 check("bootstrap drops deploy-smoke-test", False, "deploy-smoke-test" in _boot_files)
 check("bootstrap drops introspect-dont-guess", False, "introspect-dont-guess" in _boot_files)
 check("bootstrap keeps the conformance-reviewer", True, "conformance-reviewer" in _boot_files)
+# #457: "repeat the Skill(...) calls" told the caller to make conformance-reviewer pre-load interop
+# and tdd, which that agent's own file forbids (#449). #458: the TDD order claimed routine/global
+# work that belongs to the iris-legacy pack. Mode-independent, so asserted under CCR too.
+# COVERAGE: these assert the WORDING, not that a caller obeys it.
+with tempfile.TemporaryDirectory() as _d:
+    os.makedirs(os.path.join(_d, ".claude"))
+    with open(os.path.join(_d, ".claude", "iis-scm"), "w") as _f:
+        _f.write("ccr")
+    _boot_ccr = _boot._msg(_d)
+check("control: the ccr rendering differs", True, _boot_ccr != _boot_files)
+for _mode, _text in (("files", _boot_files), ("ccr", _boot_ccr)):
+    check("reviewer exempt from Skill repeat/" + _mode, True,
+          "Exception: conformance-reviewer loads its own criteria skill" in _text)
+    check("routine work left to iris-legacy/" + _mode, True,
+          "routine and global code with no production follows the iris-legacy skills" in _text)
 # Positive control: the MSG really is what the hook emits, not a constant nothing reads.
 _emitted = subprocess.run(
     [sys.executable, os.path.join(ROOT, "hooks", "interop_bootstrap.py")],
