@@ -26,9 +26,11 @@ Class Example.BS.CensusFileReader Extends Ens.BusinessService
 
 Parameter ADAPTER = "EnsLib.File.InboundAdapter";
 
-Parameter SETTINGS = "TargetConfigNames:Basic";
+Parameter SETTINGS = "TargetConfigNames:Basic:selector?context={Ens.ContextSearch/ProductionItems?targets=1&productionName=@productionId}";
 
-Property TargetConfigNames As %String(MAXLEN = 1000);
+/// `Ens.DataType.ConfigName`, not `%String`: a `%String` target routes, but Production Configuration
+/// draws no connection for it (§6.22). One name only -- SendRequestAsync does not split a list.
+Property TargetConfigNames As Ens.DataType.ConfigName(MAXLEN = 1000);
 
 /// Fail loud at production start, not at the first message.
 Method OnInit() As %Status

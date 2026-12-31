@@ -151,6 +151,7 @@ its siblings.
 | §6.20 | Oracle: the formal spec from the dictionary, a generation run from a local file, and the `MakeBusinessOperation` differential | `ch06_adapters/tdd-wsdl-reader-signature.cls` |
 | §6.21 | Headless SQL connection probe via `[SqlProc]` — a `BusinessHost` first, then `OnInit()`, and `Do` not `Set` on `Disconnect` | `ch06_adapters/sql-adapter-headless-probe.cls` |
 | §6.21 | Oracle: pins the no-host raise and the false "connect failed" on a working DSN, both DSN routes, and `Disconnect`'s void return | `ch06_adapters/tdd-sql-adapter-headless.cls` |
+| §6.22 | Oracle: the three custom services draw their target in Production Configuration; control: a `%String` target is invisible | `ch06_adapters/tdd-bs-target-connections.cls` |
 | §6.18 | Oracle: the wrong class compiles and dies at run time, and both escape routes are refused | `ch06_adapters/tdd-path-from-setting.cls` |
 | §6.17 | The production wiring both modes, with the FQCN item-name exception | `ch06_adapters/production-soap-inbound.cls` |
 | §6.17 | Sibling: the run — which target the setting belongs on, and why | `ch06_adapters/tdd-soap-inbound-targets.cls` |

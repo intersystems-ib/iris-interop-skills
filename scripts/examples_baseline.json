@@ -103,6 +103,7 @@
     "Example.Tests.AlertDedup",
     "Example.Tests.BplScopeCatchall",
     "Example.Tests.BplSyncAudit",
+    "Example.Tests.BsTargetConnections",
     "Example.Tests.CensoValidateFlags",
     "Example.Tests.ConvertDateTime",
     "Example.Tests.DefaultSettingsAudit",
