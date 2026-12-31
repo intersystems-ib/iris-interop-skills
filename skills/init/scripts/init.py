@@ -31,7 +31,7 @@ def die(msg):
 
 
 def rel(root, path):
-    return os.path.relpath(path, root).replace(os.sep, "/")
+    return iis_runtime.shown(root, path)
 
 
 def dirs(root, server=None):
@@ -119,9 +119,18 @@ def block(root):
     return "\n".join(out + [END])
 
 
+def newline_of(path):
+    """The line ending a file uses, so that writing it back changes only what we add."""
+    try:
+        with open(path, "rb") as fh:
+            return "\r\n" if b"\r\n" in fh.read() else "\n"
+    except OSError:
+        return "\n"
+
+
 def write_text(path, text):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+    tmp, newline = path + ".tmp", newline_of(path)
+    with open(tmp, "w", encoding="utf-8", newline=newline) as fh:
         fh.write(text)
     os.replace(tmp, path)
 

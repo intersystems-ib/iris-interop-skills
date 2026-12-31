@@ -2950,6 +2950,13 @@ check("sourceDirs is where the file goes", True,
 check("...and a copy elsewhere is not it", "DENY [IIS-SRC-DISK]",
       _code(put20({"sourceDirs": ["app/cls"], "sourceControl": "client"}, files=_ON_DISK)))
 
+check("a scratch probe in a new project", "SILENT", _code(put20(_one("client"), cls="Scratch.Probe")))
+check("...control: once src/ exists", "DENY [IIS-SRC-DISK]",
+      _code(put20(_one("client"), files=("src/Other/BO/Keep.cls",), cls="Scratch.Probe")))
+_OVER = _proj20({"instances": {"zeta": {"sourceDirs": ["src"]}, "alpha": {"sourceDirs": ["src/lab"]}}})
+check("overlapping dirs: iris-dev's order", "alpha",
+      iis_runtime.instance_of(_OVER, os.path.join(_OVER, "src", "lab", "X.cls")))
+
 # --- upload on save: the put is redundant, never refused (it is the way out when the hook failed)
 _UP = _one("client", uploadOnSave=True)
 check("upload on, file on disk", "NOTE [IIS-UPLOAD]", _code(put20(_UP, files=_ON_DISK)))
@@ -3114,6 +3121,13 @@ _again = _slurp(_ir20, "CLAUDE.md")
 check("rerun replaces its block", True, _again.count("iris-interop-skills:begin") == 1
       and "IRIS is the source of truth" in _again)
 check("...and keeps the notes after it", True, _again.endswith(u"\nMy own notes.\n"))
+with open(os.path.join(_ir20, "CLAUDE.md"), "wb") as _fh:
+    _fh.write(b"# Proj\r\n\r\nnotes\r\n")
+init20(_ir20)
+with open(os.path.join(_ir20, "CLAUDE.md"), "rb") as _fh:
+    _crlf = _fh.read()
+check("a CRLF file stays CRLF", True, _crlf.startswith(b"# Proj\r\n\r\nnotes\r\n")
+      and b"iris-interop-skills:end" in _crlf and _crlf.count(b"\n") == _crlf.count(b"\r\n"))
 with io.open(os.path.join(_ir20, "CLAUDE.md"), "w", encoding="utf-8") as _fh:
     _fh.write(_again.replace("<!-- iris-interop-skills:end -->", ""))
 check("a block without its end is refused", 1, init20(_ir20)[0])

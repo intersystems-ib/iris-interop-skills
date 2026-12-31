@@ -83,13 +83,22 @@ def _inside(child, parent):
         return False                                 # different drives on Windows
 
 
+def shown(root, path):
+    """`path` relative to the project, for a message; as it is when it lies on another drive."""
+    try:
+        return os.path.relpath(path, root).replace(os.sep, "/")
+    except ValueError:
+        return path.replace(os.sep, "/")
+
+
 def in_source_dirs(root, path, server=None):
     return any(_inside(path, d) for d in source_dirs(root, server))
 
 
 def instance_of(root, path):
-    """The instance whose source directories hold `path`, or None."""
-    for name in instances(root):
+    """The instance whose source directories hold `path`, or None. In name order, as iris-dev's own
+    hooks look (`jq keys`), so that overlapping directories give both the same answer."""
+    for name in sorted(instances(root)):
         if in_source_dirs(root, path, name):
             return name
     return None

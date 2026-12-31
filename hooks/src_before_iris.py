@@ -94,7 +94,10 @@ def has_source_tree(root, server=None):
     """
     if iis_scope is None:
         return False
-    return iis_scope.scoped(root, server)
+    # iris-dev's sourceDirs count before they exist (they say where the first class goes), but a tree
+    # with nothing in it yet is still a scratch project: iris-dev's own rules allow a probe there.
+    return (iis_scope.scoped(root, server)
+            and any(os.path.isdir(d) for d in iis_scope.source_roots(root, server)))
 
 
 def _match(paths, cls):

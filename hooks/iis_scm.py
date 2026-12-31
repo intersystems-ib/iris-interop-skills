@@ -186,7 +186,8 @@ def uploads(root=None, server=None):
     """True when iris-dev's hook sends each saved source file to IRIS (`uploadOnSave`), so an
     iris_doc put of the same class repeats what the save already did."""
     return (iis_runtime is not None and bool(root) and not inside(root, server)
-            and iis_runtime.setting(root, "uploadOnSave", server) is True)
+            # The project's key only: iris-dev has no per-instance one.
+            and iis_runtime.config(root).get("uploadOnSave") is True)
 
 
 def marker(root=None, server=None):

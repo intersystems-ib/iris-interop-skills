@@ -82,8 +82,9 @@ RULE7_IRIS = (
     "PreToolUse gate BLOCKS a put of a class this session has not read. "
 )
 RULE7_IRIS_COPY = (
-    "The local files are a copy: after the put, write the same text to the file, and never put a "
-    "file over a version you have not read; "
+    "The local files are a copy: after the put, write the same text to the file (if a hook "
+    "blocks that write because IRIS is newer, it has already put your version in the file: read it "
+    "and go on), and never put a file over a version you have not read; "
 )
 RULE7_IRIS_INSIDE = (
     "The local code files are what IRIS's source-control hooks export: read them, never write "
@@ -118,7 +119,7 @@ def _rule7_all(root):
         return _rule7(root)
     where = "; ".join(
         "`" + n + "` (" + (", ".join(
-            os.path.relpath(d, root).replace(os.sep, "/")
+            iis_runtime.shown(root, d)
             for d in iis_runtime.source_dirs(root, n)) or "no source directory") + ")"
         for n in names)
     out = ("(6b) THIS PROJECT HAS SEVERAL IRIS INSTANCES: " + where + ". Pass server= on EVERY IRIS "
