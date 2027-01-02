@@ -575,9 +575,13 @@
     "2026-12-31": {
       "count": 2,
       "uniques": 2
+    },
+    "2027-01-01": {
+      "count": 2,
+      "uniques": 1
     }
   },
-  "total_count": 517,
-  "daily_uniques_sum": 200,
-  "updated_at": "2027-01-01T11:11:14+00:00"
+  "total_count": 519,
+  "daily_uniques_sum": 201,
+  "updated_at": "2027-01-02T10:28:26+00:00"
 }
